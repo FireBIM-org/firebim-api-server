@@ -17,11 +17,17 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --package firebim-api-server --no-dev
 
 # Stage 2: Runtime
-FROM python:3.13-slim-bookworm AS runtime
+# Must use the same Python minor version as the builder stage: the virtualenv
+# is copied over and only works with the interpreter it was built for.
+FROM python:3.12-slim-bookworm AS runtime
 
 ARG APT_CACHE_BUSTER
 # Patch OS-level vulnerabilities (CVE-2026-28390: libssl3/openssl)
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
+
+# The app runs from /app/.venv. Remove the base image's system pip: it is unused
+# at runtime and its vendored packages are flagged by the image scan.
+RUN python -m pip uninstall -y pip
 
 WORKDIR /app
 
