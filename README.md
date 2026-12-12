@@ -186,6 +186,15 @@ that runs longer than RabbitMQ's `consumer_timeout` (30 min by default) would be
 keep `CELERY_TASK_TIME_LIMIT` below it, or raise `consumer_timeout` in the broker configuration first. Unexpected errors return a generic
 500 `{"detail": "Internal server error", "request_id": ...}`; the exception is logged with the same request id.
 
+### Error responses
+
+Errors have the body `{"detail": "...", "code": "..."}` (the `ApiError` schema in `openapi.json`); `code` is one of
+`ApiErrorCode` and is absent on plain HTTP errors such as a 401 or 404. `openapi.json` declares on every operation the
+errors it can return, including those produced outside the route handlers (`app/core/openapi_errors.py`): 401 on routes
+that need a token, 403 on `/admin`, 413 on request bodies, 429 on everything but the probes, and 507/503 on writes that
+reach storage. A test fails when `openapi.json` is not regenerated after an API change, and when the API raises a `code`
+missing from `ApiErrorCode`.
+
 ### Storage cap and usage accounting
 
 Every write to the bucket (IFC/IDS uploads, graphs, user-scoped JSON documents, ontology manifests and sync jobs,

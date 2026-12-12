@@ -26,7 +26,8 @@ from app.core.config import settings
 from app.core.errors import install_error_handlers
 from app.core.log_config import configure_logging
 from app.core.metrics import register_usage_gauges
-from app.core.rate_limit import RateLimitMiddleware
+from app.core.openapi_errors import add_error_responses
+from app.core.rate_limit import EXEMPT_PATHS, RateLimitMiddleware
 from app.core.request_id import RequestIdMiddleware
 from app.core.s3 import BUCKET_NAME, s3_client
 from app.core.security_headers import SecurityHeadersMiddleware
@@ -101,6 +102,16 @@ def api_docs_urls(enabled: bool) -> dict[str, str | None]:
 
 app = FastAPI(title="FireBIM API", lifespan=lifespan, **api_docs_urls(settings.ENABLE_API_DOCS))
 install_error_handlers(app)
+
+
+def _openapi_with_error_responses() -> dict:
+    """FastAPI's schema plus the error responses produced outside the route handlers (app/core/openapi_errors.py)."""
+    if app.openapi_schema is None:
+        add_error_responses(FastAPI.openapi(app), rate_limit_exempt_paths=EXEMPT_PATHS)
+    return app.openapi_schema
+
+
+app.openapi = _openapi_with_error_responses
 
 # No-op unless OTEL_EXPORTER_OTLP_ENDPOINT is set. Must run before the app serves (the middleware stack is built then).
 if init_telemetry(API_SERVICE_NAME):

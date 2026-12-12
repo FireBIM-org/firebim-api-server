@@ -24,6 +24,7 @@ from app.auth.admin import known_admin_status, require_admin
 from app.core import s3 as core_s3
 from app.core.config import settings
 from app.core.errors import ApiError
+from app.core.openapi_errors import error_response
 from app.models.database import get_db
 from app.models.models import IdsFile, IfcModel, StorageUsageUser, User, UserActivity
 from app.schemas.admin import (
@@ -186,7 +187,7 @@ def _user_storage_breakdown(
     return usage, complete
 
 
-@router.get("/users/{user_id}", response_model=AdminUserDetail)
+@router.get("/users/{user_id}", response_model=AdminUserDetail, responses={404: error_response("User not found")})
 def get_user(user_id: str, db: Session = Depends(get_db)) -> AdminUserDetail:
     user = _load_admin_user(db, user_id)
     if user is None:
@@ -232,7 +233,14 @@ def get_user(user_id: str, db: Session = Depends(get_db)) -> AdminUserDetail:
     )
 
 
-@router.patch("/users/{user_id}", response_model=AdminUser)
+@router.patch(
+    "/users/{user_id}",
+    response_model=AdminUser,
+    responses={
+        400: error_response("An admin cannot deactivate their own account (`CANNOT_DEACTIVATE_SELF`)"),
+        404: error_response("User not found"),
+    },
+)
 def update_user(
     user_id: str,
     body: AdminUserUpdate,
@@ -346,7 +354,10 @@ def storage(
 @router.post(
     "/storage/reconcile",
     response_model=StorageSummary,
-    responses={409: {"description": "Another reconcile is running"}, 502: {"description": "Reconcile failed"}},
+    responses={
+        409: error_response("Another reconcile is running (`RECONCILE_IN_PROGRESS`)"),
+        502: error_response("Reconcile failed (`RECONCILE_FAILED`)"),
+    },
 )
 def reconcile(admin: User = Depends(require_admin)) -> StorageSummary:
     """Recompute the storage counters from a bucket listing now (rate limited as an expensive route)."""
