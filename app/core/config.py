@@ -209,9 +209,17 @@ class Settings(BaseSettings):
             return self.LOG_FORMAT
         return "json" if self.ENVIRONMENT in ("staging", "production") else "text"
 
-    # Admin access: members of this Authentik group (JWT `groups` claim), or the listed verified emails.
+    # Admin access: members of this Authentik group (JWT `groups` claim). Bootstrap fallbacks: the listed token subjects
+    # (`sub`, assigned by Authentik, so they cannot be claimed by registering), or the listed emails, but only when the
+    # identity provider marks the address verified (`email_verified: true`; Authentik's self-enrollment does not).
     ADMIN_GROUP: str = "firebim-admins"
+    ADMIN_SUBJECTS: str = ""
     ADMIN_EMAILS: str = ""
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def admin_subjects(self) -> list[str]:
+        return _split_csv(self.ADMIN_SUBJECTS)
 
     @computed_field  # type: ignore[prop-decorator]
     @property

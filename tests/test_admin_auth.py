@@ -122,7 +122,7 @@ def test_userinfo_not_called_when_groups_claim_present(client, monkeypatch):
 
 def test_admin_via_admin_emails(client, monkeypatch):
     monkeypatch.setattr(settings, "ADMIN_EMAILS", "someone@else.org, Test@Example.org")
-    _use_claims({"sub": "test-sub", "groups": [], "email": "test@example.ORG"})
+    _use_claims({"sub": "test-sub", "groups": [], "email": "test@example.ORG", "email_verified": True})
     assert client.get("/admin/overview").status_code == 200
 
 
@@ -130,7 +130,7 @@ def test_admin_emails_ignored_when_address_is_shared(client, session, monkeypatc
     monkeypatch.setattr(settings, "ADMIN_EMAILS", "test@example.org")
     session.add(User(authentik_sub="squatter", username="squatter", email="TEST@example.org"))
     session.commit()
-    _use_claims({"sub": "test-sub", "groups": [], "email": "test@example.org"})
+    _use_claims({"sub": "test-sub", "groups": [], "email": "test@example.org", "email_verified": True})
     assert client.get("/admin/overview").status_code == 403
 
 
@@ -139,16 +139,51 @@ def test_admin_emails_requires_the_address_to_be_the_callers_own(client, session
     monkeypatch.setattr(settings, "ADMIN_EMAILS", "boss@example.org")
     session.add(User(authentik_sub="boss", username="boss", email="boss@example.org"))
     session.commit()
-    _Userinfo({"sub": "test-sub", "groups": [], "email": "boss@example.org"}).install(monkeypatch)
+    _Userinfo({"sub": "test-sub", "groups": [], "email": "boss@example.org", "email_verified": True}).install(
+        monkeypatch
+    )
     _use_claims({"sub": "test-sub", "exp": int(time.time()) + 600})
     assert client.get("/admin/overview", headers={"Authorization": "Bearer t"}).status_code == 403
 
 
 def test_admin_emails_via_userinfo_email_matching_the_caller(client, monkeypatch):
     monkeypatch.setattr(settings, "ADMIN_EMAILS", "test@example.org")
-    _Userinfo({"sub": "test-sub", "groups": [], "email": "Test@Example.org"}).install(monkeypatch)
+    _Userinfo({"sub": "test-sub", "groups": [], "email": "Test@Example.org", "email_verified": True}).install(
+        monkeypatch
+    )
     _use_claims({"sub": "test-sub", "exp": int(time.time()) + 600})
     assert client.get("/admin/overview", headers={"Authorization": "Bearer t"}).status_code == 200
+
+
+def test_unverified_admin_email_is_not_admin_even_when_unique(client, monkeypatch):
+    """Authentik does not verify emails: anyone could register a listed address before its owner first signs in."""
+    monkeypatch.setattr(settings, "ADMIN_EMAILS", "test@example.org")
+    for claims in (
+        {"sub": "test-sub", "groups": [], "email": "test@example.org"},
+        {"sub": "test-sub", "groups": [], "email": "test@example.org", "email_verified": False},
+        {"sub": "test-sub", "groups": [], "email": "test@example.org", "email_verified": "true"},
+    ):
+        admin_auth.reset_admin_caches()
+        _use_claims(claims)
+        assert client.get("/admin/overview").status_code == 403
+
+
+def test_unverified_userinfo_email_is_not_admin(client, monkeypatch):
+    monkeypatch.setattr(settings, "ADMIN_EMAILS", "test@example.org")
+    _Userinfo({"sub": "test-sub", "groups": [], "email": "test@example.org", "email_verified": False}).install(
+        monkeypatch
+    )
+    _use_claims({"sub": "test-sub", "exp": int(time.time()) + 600})
+    assert client.get("/admin/overview", headers={"Authorization": "Bearer t"}).status_code == 403
+
+
+def test_admin_via_admin_subjects(client, test_user, monkeypatch):
+    monkeypatch.setattr(settings, "ADMIN_SUBJECTS", f"someone-else, {test_user.authentik_sub}")
+    _use_claims({"sub": test_user.authentik_sub, "groups": []})
+    assert client.get("/admin/overview").status_code == 200
+    monkeypatch.setattr(settings, "ADMIN_SUBJECTS", "someone-else")
+    admin_auth.reset_admin_caches()
+    assert client.get("/admin/overview").status_code == 403
 
 
 def test_email_not_in_admin_emails_is_not_admin(client, monkeypatch):

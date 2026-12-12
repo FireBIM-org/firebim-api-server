@@ -166,3 +166,63 @@ def test_settings_model_dump_works():
 
     assert "SQLALCHEMY_DATABASE_URI" in dumped
     assert "emails_enabled" not in dumped
+
+
+def _model_row(engine, status="processing"):
+    from sqlmodel import Session
+
+    from app.models.models import IfcModel, User
+
+    with Session(engine) as session:
+        session.add(User(id="owner", authentik_sub="owner", username="owner", email="o@example.org"))
+        session.add(
+            IfcModel(id="m1", filename="a.ifc", s3_key="models/m1/a.ifc", user_id="owner", processing_status=status)
+        )
+        session.commit()
+
+
+def _model_state(engine):
+    from sqlmodel import Session, select
+
+    from app.models.models import IfcModel
+
+    with Session(engine) as session:
+        model = session.exec(select(IfcModel).where(IfcModel.id == "m1")).one()
+        return model.processing_status, model.processed, model.result_key
+
+
+def test_model_processing_records_completed_and_failed(engine, session):
+    """processing_status must leave "processing": the admin overview and the models API report it."""
+    pytest.importorskip("ifcopenshell", reason="needs the worker dependency group: uv sync --group worker")
+    from app.workers import celery_worker
+
+    _model_row(engine)
+    with patch.object(celery_worker, "engine", engine):
+        celery_worker._finish_model("m1", "completed", result_key="results/m1/stats.json")
+        assert _model_state(engine) == ("completed", True, "results/m1/stats.json")
+        celery_worker._finish_model("m1", "failed")
+        assert _model_state(engine)[0] == "failed"
+
+
+def test_failed_and_refused_model_processing_marks_the_model_failed(engine, session):
+    pytest.importorskip("ifcopenshell", reason="needs the worker dependency group: uv sync --group worker")
+    from app.workers import celery_worker
+
+    _model_row(engine)
+    task = celery_worker.process_model
+    with patch.object(celery_worker, "engine", engine), patch.object(celery_worker, "s3_client") as s3:
+        s3.download_file.side_effect = RuntimeError("bucket unreachable")
+        task.push_request(delivery_info={"redelivered": False})
+        try:
+            assert task("m1", "models/m1/a.ifc")["status"] == "error"
+        finally:
+            task.pop_request()
+        assert _model_state(engine)[:2] == ("failed", False)
+
+        with patch.object(celery_worker, "_finish_model") as finish:
+            task.push_request(delivery_info={"redelivered": True})
+            try:
+                task("m1", "models/m1/a.ifc")
+            finally:
+                task.pop_request()
+        finish.assert_called_once_with("m1", "failed")

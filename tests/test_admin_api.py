@@ -318,12 +318,20 @@ def test_overview_counts(admin_client, population, session):
         "ids_files": 1,
         "models_pending": 1,
         "models_processing": 1,
+        "models_failed": 0,
         "models_processed": 1,
     }
     assert body["storage"]["used_bytes"] == 14000
     assert body["storage"]["limit_bytes"] == settings.STORAGE_HARD_LIMIT_BYTES
     assert body["storage"]["by_prefix"] == [{"prefix": "models", "bytes": 14000, "objects": 5}]
     assert body["generated_at"]
+
+
+def test_overview_counts_failed_models_separately(admin_client, session, test_user):
+    _model(session, test_user, "m-failed", status="failed")
+    _model(session, test_user, "m-running", status="processing")
+    content = admin_client.get("/admin/overview").json()["content"]
+    assert (content["models_failed"], content["models_processing"], content["models_pending"]) == (1, 1, 0)
 
 
 def test_overview_on_empty_database(admin_client, session, test_user):
@@ -416,3 +424,22 @@ def test_system_reports_failing_dependencies(admin_client, mock_celery):
     response = admin_client.get("/admin/system")
     assert response.status_code == 200
     assert response.json()["checks"]["celery"] == "no workers responding"
+
+
+def test_user_storage_breakdown_stops_at_its_time_budget(monkeypatch):
+    from app.api import admin as admin_api
+
+    listed: list[str] = []
+
+    def fake_listing(client, bucket, *, prefix):
+        listed.append(prefix)
+        return [(f"{prefix}object", 10)]
+
+    monkeypatch.setattr(admin_api, "list_bucket_objects", fake_listing)
+    ticks = iter(range(100))  # every look at the clock is one second later
+    usage, complete = admin_api._user_storage_breakdown(
+        "u1", ["m1", "m2", "m3"], [], budget_seconds=3, clock=lambda: float(next(ticks))
+    )
+    assert complete is False
+    assert 0 < len(listed) < 3 + len(admin_api.quota.USER_SCOPED_ROOTS) + 3
+    assert sum(item.bytes for item in usage) == 10 * len(listed)

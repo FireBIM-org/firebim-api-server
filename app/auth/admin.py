@@ -172,7 +172,12 @@ def _user_ids_with_email(email: str) -> list[str]:
         return list(session.execute(select(User.id).where(func.lower(User.email) == email).limit(2)).scalars())
 
 
-async def _is_admin_email(user: User, email: Any) -> bool:
+async def _is_admin_email(user: User, email: Any, email_verified: Any) -> bool:
+    # Only a verified address: Authentik does not verify emails on self-enrollment, so anyone could otherwise register
+    # with a listed address and become admin, as long as the real owner has not used the API yet (no local row to
+    # collide with).
+    if email_verified is not True:
+        return False
     if not isinstance(email, str) or not email.strip():
         return False
     email = email.strip().lower()
@@ -209,13 +214,18 @@ async def resolve_is_admin(user: User, claims: dict[str, Any], token: str | None
     """Whether ``user`` (authenticated with ``token``, whose verified claims are ``claims``) is an admin."""
     groups = claims.get("groups")
     email = claims.get("email")
+    email_verified = claims.get("email_verified")
     if groups is None and token:
         info = await userinfo_claims(token, claims)
         if info is not None:
             groups = info.get("groups")
-            email = email or info.get("email")
+            if not email:
+                # Take the verification flag from the same source as the address.
+                email, email_verified = info.get("email"), info.get("email_verified")
     in_group = bool(settings.ADMIN_GROUP) and settings.ADMIN_GROUP in _group_names(groups)
-    is_admin = in_group or await _is_admin_email(user, email)
+    # The local user's subject comes from the verified token (get_current_user looks the user up by it).
+    by_subject = bool(user.authentik_sub) and user.authentik_sub in settings.admin_subjects
+    is_admin = in_group or by_subject or await _is_admin_email(user, email, email_verified)
     if is_admin or groups is not None:
         remember_admin_status(user.id, is_admin)
     return is_admin

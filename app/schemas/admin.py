@@ -23,6 +23,7 @@ class AdminContentCounts(BaseModel):
     ids_files: int
     models_pending: int
     models_processing: int
+    models_failed: int
     models_processed: int
 
 
