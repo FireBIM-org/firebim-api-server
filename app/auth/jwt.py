@@ -100,7 +100,9 @@ async def get_current_user(
     # columns loaded; a route that uses the same session gets a fresh connection
     # when it next queries.
     db.close()
-    await record_user_activity(user.id)
+    # A deactivated user is refused by get_current_active_user; their token must not keep moving last_seen_at.
+    if user.is_active:
+        await record_user_activity(user.id)
     return user
 
 

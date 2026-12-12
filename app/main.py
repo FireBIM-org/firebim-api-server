@@ -40,6 +40,11 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     init_db()
     logger.info("Database tables created successfully")
+    if settings.admin_emails:
+        logger.warning(
+            "ADMIN_EMAILS only grants admin for addresses the identity provider marks verified (email_verified), "
+            "which Authentik's self-enrollment never does; use ADMIN_GROUP or ADMIN_SUBJECTS"
+        )
     # run_migrations()
 
     try:
