@@ -10,7 +10,7 @@ Stack: Python 3.12 with `uv` (not pip or Poetry), PostgreSQL + Alembic, RabbitMQ
 - `make dev`: API dev server with reload
 - `make up-build`: full local stack in Docker Compose
 - `make lint`, `make format`, `make test`: run before committing
-- `make openapi`: regenerate `openapi.json` after changing API routes or schemas
+- `make openapi`: regenerate `openapi.json` (see API contract below)
 - `make migrate`: apply Alembic migrations
 
 ## Conventions
@@ -18,6 +18,13 @@ Stack: Python 3.12 with `uv` (not pip or Poetry), PostgreSQL + Alembic, RabbitMQ
 - Use type hints everywhere. Be explicit about sync and async boundaries.
 - Shared models live in `app/models`. Don't duplicate them.
 - Keep S3 document layouts stable; backups and migrations depend on them.
+
+## API contract (`openapi.json`)
+
+`openapi.json` is the contract `firebim-webapp` generates its TypeScript types from. It is generated, never edited by hand.
+
+- After any change to routes, parameters, request/response schemas or their descriptions, run `make openapi` and commit the regenerated `openapi.json` in the same PR.
+- Say in the PR description that the API contract changed, so the webapp can pick it up.
 
 ## Local stack
 
