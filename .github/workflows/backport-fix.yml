@@ -45,8 +45,6 @@ jobs:
 
           SHORT_SHA="${{ inputs.commit_sha }}"
           SHORT_SHA="${SHORT_SHA::7}"
-          BRANCH="backport/${SHORT_SHA}-to-${{ inputs.release_branch }}"
-          BRANCH="${BRANCH//\//-}"  # sanitize slashes for branch segment after backport/
           BRANCH="backport/${SHORT_SHA}-to-$(echo '${{ inputs.release_branch }}' | sed 's|/|-|g')"
 
           git checkout -b "$BRANCH"
