@@ -2,7 +2,7 @@
 
 FastAPI backend and Celery worker for FireBIM. The frontend is in `firebim-webapp`.
 
-Stack: Python 3.12 with `uv` (not pip or Poetry), PostgreSQL + Alembic, RabbitMQ, S3-compatible storage, Authentik (OIDC).
+Stack: Python 3.13 with `uv` (not pip or Poetry), PostgreSQL + Alembic, RabbitMQ, S3-compatible storage, Authentik (OIDC).
 
 ## Commands
 
@@ -46,5 +46,5 @@ These files are listed in [.github/CODEOWNERS](.github/CODEOWNERS) and need revi
 
 - Change them only when the task requires it, and say so in the PR description.
 - A new environment variable or service dependency affects production: add it to `.env.example` and call it out in the PR.
-- Keep `/health` fast and free of side effects; probes depend on it.
+- Keep every endpoint in `app/api/health.py` fast, bounded by timeouts and free of side effects. Kubernetes probes and monitoring call them.
 - Never commit secrets. Configuration comes from environment variables.

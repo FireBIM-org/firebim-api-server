@@ -21,6 +21,11 @@ updates:
     schedule:
       interval: "weekly"
     rebase-strategy: "disabled"
+    # Python minor/major upgrades must change the builder and runtime stages and
+    # .python-version together, so they are done by hand.
+    ignore:
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     labels:
       - "dependencies"
       - "docker"
@@ -30,6 +35,11 @@ updates:
     schedule:
       interval: "weekly"
     rebase-strategy: "disabled"
+    # Python minor/major upgrades must change the builder and runtime stages and
+    # .python-version together, so they are done by hand.
+    ignore:
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     labels:
       - "dependencies"
       - "docker"
