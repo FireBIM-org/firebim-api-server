@@ -80,6 +80,7 @@ def test_celery_reliability_settings():
 def test_ifc_tasks_refuse_redelivered_messages(task_name, args):
     from unittest.mock import patch
 
+    pytest.importorskip("ifcopenshell", reason="needs the worker dependency group: uv sync --group worker")
     from app.workers import celery_worker
 
     task = getattr(celery_worker, task_name)
@@ -99,6 +100,7 @@ def test_ifc_tasks_refuse_redelivered_messages(task_name, args):
 def test_ifc_tasks_run_first_deliveries():
     from unittest.mock import patch
 
+    pytest.importorskip("ifcopenshell", reason="needs the worker dependency group: uv sync --group worker")
     from app.workers import celery_worker
 
     task = celery_worker.process_model
