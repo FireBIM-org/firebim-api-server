@@ -63,7 +63,7 @@ def test_dns_resolving_to_private_address_is_rejected():
 
 def test_every_redirect_hop_is_checked():
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.host == "registry.example.org":
+        if request.headers["host"] == "registry.example.org":  # requests go to the address; Host names the site
             return httpx.Response(302, headers={"Location": "http://evil.example.org/latest/meta-data"})
         return httpx.Response(200, content=b"secret")
 
@@ -89,6 +89,88 @@ def test_safe_redirects_are_followed():
         transport=httpx.MockTransport(handler),
     )
     assert body == b'{"ok": true}'
+
+
+def test_requests_go_to_the_checked_address_not_the_hostname():
+    """DNS rebinding: connecting by name would resolve it again, and a second answer could be internal."""
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path == "/old.json":
+            return httpx.Response(302, headers={"Location": "/new.json"})
+        return httpx.Response(200, content=b"ok")
+
+    body = fetch_public_url(
+        "https://registry.example.org:8443/old.json",
+        timeout=5,
+        resolver=public_resolver,
+        transport=httpx.MockTransport(handler),
+    )
+    assert body == b"ok"
+    assert [str(request.url) for request in seen] == [
+        "https://93.184.215.14:8443/old.json",  # an IP literal: the connection needs no further DNS lookup
+        "https://93.184.215.14:8443/new.json",  # the redirect is resolved against the hostname and checked again
+    ]
+    for request in seen:
+        assert request.headers["host"] == "registry.example.org:8443"
+        assert request.extensions["sni_hostname"] == "registry.example.org"  # TLS still verifies the hostname
+
+
+def test_ipv6_addresses_are_bracketed():
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, content=b"ok")
+
+    fetch_public_url(
+        "http://v6.example.org/x",
+        timeout=5,
+        resolver=lambda host, port: ["2606:4700::6810:84e5"],
+        transport=httpx.MockTransport(handler),
+    )
+    assert seen == ["http://[2606:4700::6810:84e5]/x"]
+
+
+def test_next_checked_address_is_tried_when_one_does_not_connect():
+    tried: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        tried.append(request.url.host)
+        if request.url.host == "93.184.215.14":
+            raise httpx.ConnectError("connection refused", request=request)
+        return httpx.Response(200, content=b"ok")
+
+    body = fetch_public_url(
+        "https://registry.example.org/",
+        timeout=5,
+        resolver=lambda host, port: ["93.184.215.14", "93.184.215.14", "93.184.215.15"],
+        transport=httpx.MockTransport(handler),
+    )
+    assert body == b"ok"
+    assert tried == ["93.184.215.14", "93.184.215.15"]  # duplicates are tried once
+
+
+def test_proxy_settings_from_the_environment_are_ignored(monkeypatch):
+    from app.core import url_guard
+
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.internal:3128")
+    created: list[dict] = []
+    real_client = url_guard.httpx.Client
+
+    def client(**kwargs):
+        created.append(kwargs)
+        return real_client(**kwargs)
+
+    monkeypatch.setattr(url_guard.httpx, "Client", client)
+    fetch_public_url(
+        "https://registry.example.org/",
+        timeout=5,
+        resolver=public_resolver,
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, content=b"ok")),
+    )
+    assert created and all(kwargs["trust_env"] is False for kwargs in created)
 
 
 def test_redirect_loops_stop():
