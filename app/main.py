@@ -120,7 +120,7 @@ if settings.ENVIRONMENT == "local":
 logger.info("CORS origins: %s", origins)
 
 # Middleware added later wraps the ones added earlier. Resulting order, outermost first:
-# security headers -> request id/observability -> CORS -> rate limit -> body size limit -> routes.
+# security headers -> CORS -> rate limit -> body size limit -> routes.
 # Rate limiting sits inside CORS so browsers can read 429 responses; the body limit only runs for admitted requests.
 app.add_middleware(
     BodySizeLimitMiddleware,
