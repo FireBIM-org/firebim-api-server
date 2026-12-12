@@ -1,9 +1,10 @@
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWKClient
 from sqlmodel import Session, select
 
+from app.auth.activity import record_user_activity
 from app.core.config import settings
 from app.models.database import get_db
 from app.models.models import User
@@ -26,6 +27,7 @@ def get_jwks_client() -> PyJWKClient:
 
 
 async def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ) -> User:
@@ -55,6 +57,9 @@ async def get_current_user(
             raise credentials_exception
     except jwt.PyJWTError:
         raise credentials_exception from None
+
+    # The verified claims (e.g. ``groups``) for app.auth.admin; the return type stays a plain User.
+    request.state.token_claims = payload
 
     # Find or auto-provision user based on Authentik subject
     user = db.exec(select(User).where(User.authentik_sub == sub)).first()
@@ -95,6 +100,7 @@ async def get_current_user(
     # columns loaded; a route that uses the same session gets a fresh connection
     # when it next queries.
     db.close()
+    await record_user_activity(user.id)
     return user
 
 
