@@ -6,7 +6,7 @@ import time
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
-from jwt import PyJWK
+from jwt import PyJWK, PyJWKClient
 from jwt.algorithms import RSAAlgorithm
 
 from app.auth import token_identity
@@ -81,6 +81,46 @@ def test_jwks_failure_skips_verification_for_a_cooldown():
     assert token_identity.verify_subject_sync(_token(), jwks_client=broken) is None
     assert token_identity.verify_subject_sync(_token(), jwks_client=broken) is None
     assert broken.calls == 1
+
+
+def _cached_client(monkeypatch, *, error: Exception) -> tuple[PyJWKClient, list[int]]:
+    """A real PyJWKClient (with its JWK set cache) whose fetches raise ``error``."""
+    client = PyJWKClient("http://authentik.invalid/jwks/")
+    fetches: list[int] = []
+
+    def fetch_data():
+        fetches.append(1)
+        raise error
+
+    monkeypatch.setattr(client, "fetch_data", fetch_data)
+    return client, fetches
+
+
+def test_cooldown_ends_once_another_caller_refreshed_the_keys(monkeypatch):
+    client, fetches = _cached_client(monkeypatch, error=jwt.PyJWKClientConnectionError("down"))
+    assert token_identity.verify_subject_sync(_token(), jwks_client=client) is None
+    assert token_identity._jwks_unavailable_until > time.monotonic()  # cooldown started
+
+    # get_current_user shares the client and refetches successfully on the next request.
+    key = json.loads(RSAAlgorithm.to_jwk(PRIVATE_KEY.public_key()))
+    client.jwk_set_cache.put({"keys": [{**key, "kid": "k1", "use": "sig", "alg": "RS256"}]})
+
+    assert token_identity.verify_subject_sync(_token(), jwks_client=client) == "user-1"
+    assert fetches == [1]  # the fresh cache served it; the cooldown did not block it, and nothing was refetched
+
+
+def test_cooldown_still_blocks_fetches_while_the_cache_is_stale(monkeypatch):
+    client, fetches = _cached_client(monkeypatch, error=jwt.PyJWKClientConnectionError("down"))
+    assert token_identity.verify_subject_sync(_token(), jwks_client=client) is None
+    assert token_identity.verify_subject_sync(_token(), jwks_client=client) is None
+    assert fetches == [1]
+
+
+def test_non_json_jwks_response_also_starts_the_cooldown(monkeypatch):
+    client, fetches = _cached_client(monkeypatch, error=json.JSONDecodeError("Expecting value", "<html>", 0))
+    assert token_identity.verify_subject_sync(_token(), jwks_client=client) is None
+    assert token_identity.verify_subject_sync(_token(), jwks_client=client) is None
+    assert fetches == [1]  # no refetch on every bearer request
 
 
 @pytest.mark.anyio
