@@ -2,7 +2,7 @@
 
 ``LOG_FORMAT=json`` (the default in staging/production) writes one JSON object per line to stdout with ``timestamp``,
 ``level``, ``logger``, ``message``, ``trace_id``, ``span_id``, ``service``, the request id when there is one, and any
-``extra=`` fields (``log_event()`` fields are lifted to top-level keys). ``text`` keeps the plain format used locally.
+``extra=`` fields. ``text`` keeps the plain format used locally.
 """
 
 from __future__ import annotations
@@ -16,18 +16,17 @@ from typing import IO, Any
 from opentelemetry import trace
 
 from app.core.config import settings
-from app.core.observability import LOG_FIELDS_ATTR, get_request_id
+from app.core.observability import get_request_id
 
 # Keys every JSON line has; extra fields never overwrite them.
 CORE_FIELDS = ("timestamp", "level", "logger", "message", "trace_id", "span_id", "service")
 
-# Attributes of a plain LogRecord, plus the ones added by Python, uvicorn and log_event().
+# Attributes of a plain LogRecord, plus the ones added by Python and uvicorn.
 _RECORD_ATTRS = frozenset(vars(logging.LogRecord("", logging.INFO, "", 0, "", (), None))) | {
     "message",
     "asctime",
     "taskName",
     "color_message",  # uvicorn: the message again, with ANSI colours
-    LOG_FIELDS_ATTR,
 }
 
 # Uvicorn configures these before the app is imported; in JSON mode they propagate to the root handler instead.
@@ -69,11 +68,6 @@ class JsonLogFormatter(logging.Formatter):
         for key, value in vars(record).items():
             if key not in _RECORD_ATTRS and not key.startswith("_"):
                 payload.setdefault(key, value)
-        fields = getattr(record, LOG_FIELDS_ATTR, None)
-        if isinstance(fields, dict):
-            for key, value in fields.items():
-                if value is not None:
-                    payload.setdefault(str(key), value)
         if record.exc_info:
             payload["exception"] = self.formatException(record.exc_info)
         if record.stack_info:

@@ -11,8 +11,7 @@ from app.api import health
 
 @pytest.fixture
 def bounded_checks(monkeypatch):
-    """Run the checks as in a deployment (in threads, with timeouts) instead of the inline test shortcut."""
-    monkeypatch.setattr(health.settings, "ENVIRONMENT", "local")
+    """Shorten the per-check timeout so the hung-dependency tests finish quickly."""
     monkeypatch.setattr(health, "CHECK_TIMEOUT_SECONDS", 0.5)
     # Hung dependencies block on this until the test is done with them.
     release = threading.Event()

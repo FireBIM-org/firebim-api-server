@@ -28,7 +28,7 @@ from sqlmodel import Session
 from app.core import metrics, telemetry
 from app.core.config import settings
 from app.core.log_config import CORE_FIELDS, JsonLogFormatter, configure_logging
-from app.core.observability import LOG_FIELDS_ATTR, log_event, request_id_from_header
+from app.core.observability import request_id_from_header
 from app.models.models import UserActivity
 from app.storage import quota
 
@@ -136,12 +136,12 @@ def test_excluded_urls_cover_probes_and_accept_more_from_the_environment(monkeyp
 
 
 def test_request_produces_a_server_span_with_the_request_id(tracing, metric_reader):
-    from app.main import request_observability_middleware
+    from app.main import request_id_middleware
 
     tracer_provider, exporter = tracing
     meter_provider, reader = metric_reader
     app = FastAPI()
-    app.middleware("http")(request_observability_middleware)
+    app.middleware("http")(request_id_middleware)
 
     @app.get("/items/{item_id}")
     def get_item(item_id: str):
@@ -183,11 +183,11 @@ def test_request_id_from_header_keeps_plain_ids_only():
 
 
 def test_oversized_or_unsafe_request_ids_are_replaced(tracing):
-    from app.main import request_observability_middleware
+    from app.main import request_id_middleware
 
     tracer_provider, exporter = tracing
     app = FastAPI()
-    app.middleware("http")(request_observability_middleware)
+    app.middleware("http")(request_id_middleware)
 
     @app.get("/items")
     def items():
@@ -407,21 +407,6 @@ def test_json_log_line_without_a_span_and_with_an_exception():
     entry = json.loads(line)
     assert entry["trace_id"] is None and entry["span_id"] is None
     assert "ValueError: bad" in entry["exception"]
-
-
-def test_log_event_keeps_its_text_message_and_lifts_fields_in_json(caplog):
-    logger = logging.getLogger("app.test.events")
-    with caplog.at_level(logging.INFO, logger="app.test.events"):
-        log_event(logger, "db.session.close", duration_ms=1.5, message="not a core field")
-    record = caplog.records[-1]
-    payload = json.loads(record.getMessage())  # text output unchanged: the JSON payload as the message
-    assert payload["event"] == "db.session.close"
-    assert getattr(record, LOG_FIELDS_ATTR)["duration_ms"] == 1.5
-
-    entry = json.loads(JsonLogFormatter("firebim-api").format(record))
-    assert entry["event"] == "db.session.close"
-    assert entry["duration_ms"] == 1.5
-    assert entry["message"] == record.getMessage()  # fields never overwrite core keys
 
 
 def test_configure_logging_json_mode_writes_one_json_line_per_record():
