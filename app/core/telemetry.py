@@ -38,9 +38,10 @@ API_SERVICE_NAME = "firebim-api"
 WORKER_SERVICE_NAME = "firebim-worker"
 
 METRIC_EXPORT_INTERVAL_MS = 30_000
-# Probe and scrape paths are never traced, nor is anything they call (regexes matched against the URL without its query
-# string).
-EXCLUDED_URLS = ("/livez$", "/readyz$", "/health$", "/metrics$")
+# Probe and scrape paths are never traced, nor is anything they call. Regexes are searched in the full URL without its
+# query string (``scheme://host[:port]/path``), so they are anchored to the whole path: a bare "/health$" would also
+# match /rules/health or a user route ending in /health. \Z, unlike $, does not match before a trailing newline.
+EXCLUDED_URLS = (r"^[a-z][a-z0-9+.-]*://[^/]+/(?:livez|readyz|health|metrics)\Z",)
 # Span attribute carrying the request's X-Request-ID (set by the request middleware in app/main.py).
 REQUEST_ID_ATTRIBUTE = "firebim.request_id"
 

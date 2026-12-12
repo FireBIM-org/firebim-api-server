@@ -57,7 +57,18 @@ def _json_task_logger(logger=None, loglevel=None, **_):
 
 
 def _is_prefork(worker) -> bool:
-    return "prefork" in str(getattr(worker, "pool_cls", "prefork")).lower()
+    """Whether the worker forks pool processes. ``worker_init`` fires before Celery resolves ``pool_cls``, so it may
+    still be an alias (``-P processes`` is prefork too) and is resolved here. Unknown pools count as forking, so
+    telemetry then only starts in pool processes and is never inherited across a fork."""
+    from celery.concurrency import get_implementation
+    from celery.concurrency.prefork import TaskPool as PreforkPool
+
+    pool = getattr(worker, "pool_cls", None) or "prefork"
+    try:
+        pool_class = pool if isinstance(pool, type) else get_implementation(pool)
+    except Exception:
+        return True
+    return isinstance(pool_class, type) and issubclass(pool_class, PreforkPool)
 
 
 @worker_init.connect(weak=False)
@@ -90,12 +101,11 @@ def _task_started(task_id=None, task=None, **_):
 def _task_failed(sender=None, task_id=None, **_):
     if not task_id:
         return
+    # Without a run in this process the failure comes from the prefork parent (a pool process died: hard time limit,
+    # OOM, or the task was rejected). The parent has no telemetry (it only starts after the fork), so such tasks are
+    # not counted; nothing to record here.
     if task_id in _started:
         _failed.add(task_id)  # task_postrun follows and records it
-    else:
-        # Reported without a run in this process: a pool process that died (hard time limit, OOM) is reported by the
-        # prefork parent, which has no telemetry (it only starts after the fork), so such tasks are not counted.
-        metrics.record_celery_task(_task_name(None, sender), "failure", None)
 
 
 @task_postrun.connect(weak=False)

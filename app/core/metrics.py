@@ -31,6 +31,8 @@ logger = logging.getLogger(__name__)
 
 METER_NAME = "firebim"
 USAGE_CACHE_SECONDS = 60.0
+# How long the first gauge collection waits for the first database load (later ones never wait).
+FIRST_LOAD_WAIT_SECONDS = 2.0
 # Celery tasks run from milliseconds up to the 28 min hard time limit.
 CELERY_DURATION_BUCKETS = (0.1, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600, 1200, 1800)
 
@@ -133,27 +135,64 @@ def load_usage_snapshot(engine=None) -> UsageSnapshot:
 
 
 class UsageSnapshotCache:
-    """The last usage snapshot, reloaded at most every ``ttl_seconds`` (also after a failed load)."""
+    """The last usage snapshot, reloaded at most every ``ttl_seconds`` (also after a failed load).
 
-    def __init__(self, loader: Callable[[], UsageSnapshot], ttl_seconds: float = USAGE_CACHE_SECONDS) -> None:
+    The gauge callbacks run on the metric exporter's thread, and the SDK never interrupts a callback. So a stale
+    snapshot is reloaded in a background thread (one at a time) while ``get`` returns the previous one at once, and the
+    lock is never held during the database queries: a hanging database (e.g. a dead pooled connection after a failover)
+    can neither stop every other metric from exporting nor block the storage writes that call ``note_totals``. Only the
+    very first load is waited for, for at most ``first_load_wait_seconds``, so the first export already has values.
+    """
+
+    def __init__(
+        self,
+        loader: Callable[[], UsageSnapshot],
+        ttl_seconds: float = USAGE_CACHE_SECONDS,
+        *,
+        first_load_wait_seconds: float = FIRST_LOAD_WAIT_SECONDS,
+    ) -> None:
         self._loader = loader
         self._ttl = ttl_seconds
+        self._first_load_wait = first_load_wait_seconds
         self._lock = threading.Lock()
         self._snapshot: UsageSnapshot | None = None
         self._loaded_at: float | None = None
+        self._loading: threading.Thread | None = None
+
+    def _load(self) -> None:
+        try:
+            with suppress_instrumentation():
+                snapshot = self._loader()
+        except Exception as exc:
+            # Keep reporting the last good values; try again after the TTL.
+            logger.warning("Could not read storage usage for metrics: %s", exc)
+            snapshot = None
+        with self._lock:
+            if snapshot is not None:
+                self._snapshot = snapshot
+            self._loading = None
 
     def get(self) -> UsageSnapshot | None:
         with self._lock:
             now = monotonic()
-            if self._loaded_at is None or now - self._loaded_at >= self._ttl:
+            started = None
+            if self._loading is None and (self._loaded_at is None or now - self._loaded_at >= self._ttl):
                 self._loaded_at = now
-                try:
-                    with suppress_instrumentation():
-                        self._snapshot = self._loader()
-                except Exception as exc:
-                    # Keep reporting the last good values; try again after the TTL.
-                    logger.warning("Could not read storage usage for metrics: %s", exc)
-            return self._snapshot
+                started = self._loading = threading.Thread(target=self._load, name="usage-gauges", daemon=True)
+            snapshot = self._snapshot
+        if started is not None:
+            started.start()
+            if snapshot is None:
+                started.join(self._first_load_wait)
+                with self._lock:
+                    snapshot = self._snapshot
+        return snapshot
+
+    def wait_for_refresh(self, timeout: float | None = None) -> None:
+        """Wait for a running background reload (tests)."""
+        thread = self._loading
+        if thread is not None:
+            thread.join(timeout)
 
     def note_totals(self, *, used_bytes: int, object_count: int, limit_bytes: int) -> None:
         """Fresher bucket totals seen by this process (after a write or reconcile), kept until the next reload."""

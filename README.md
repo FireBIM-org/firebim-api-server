@@ -254,7 +254,7 @@ per user and process from the authentication dependency (failures are logged, ne
 The API (`firebim-api`) and the Celery worker (`firebim-worker`) export OpenTelemetry traces and metrics over
 OTLP/HTTP (`app/core/telemetry.py`). Telemetry is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set, so tests and local
 runs export nothing. When it is on, FastAPI requests, SQLAlchemy, botocore (S3), httpx, requests and Celery are
-traced. Requests to `/livez`, `/readyz`, `/health` and `/metrics` (and to `OTEL_PYTHON_FASTAPI_EXCLUDED_URLS`) create
+traced. Requests to exactly `/livez`, `/readyz`, `/health` and `/metrics` (and to `OTEL_PYTHON_FASTAPI_EXCLUDED_URLS`) create
 no spans at all, not even for the database and S3 calls they make, and neither do the usage-gauge queries. A task's
 trace continues the request that queued it, and server spans carry the request's `X-Request-ID` as
 `firebim.request_id`. An incoming `X-Request-ID` is kept only if it is 1-128 characters from `A-Z a-z 0-9 . _ : -`;
@@ -275,12 +275,12 @@ Metrics are exported every 30 s. Besides the standard HTTP server metrics (`http
 semantic conventions) the API reports `firebim.ratelimit.rejected{route_class}`, `firebim.storage.rejected{reason}`
 and the gauges `firebim.storage.used`, `.limit`, `.objects`, `firebim.storage.prefix.used{prefix}` and
 `firebim.users{state=total|active_7d}` (`app/core/metrics.py`). The gauges read the storage accounting tables, cached
-for 60 s, so an export queries the database at most once a minute. The worker reports
+for 60 s and reloaded in the background, so an export queries the database at most once a minute and never waits for it. Every API replica reports the same database-wide gauge values: aggregate them with `max()` across instances, never `sum()`. The worker reports
 `firebim.celery.tasks{task,state}` and the histogram `firebim.celery.task.duration{task,state}` (seconds). A task
 whose pool process is killed (hard time limit, out of memory) is not counted.
 
-JSON log lines have `timestamp`, `level`, `logger`, `message`, `trace_id`, `span_id` and `service`, plus `request_id`
-during a request and any `extra=` fields. Uvicorn's and Celery's own logs
+JSON log lines have `timestamp`, `level`, `logger`, `message`, `trace_id`, `span_id` and `service`, plus `trace_sampled`
+(whether that trace was exported) inside a span and `request_id` during a request (uvicorn's access lines included) and any `extra=` fields. Uvicorn's and Celery's own logs
 use the same format.
 
 ## Validating RuleBuilder ontology terms

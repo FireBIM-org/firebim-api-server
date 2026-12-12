@@ -8,8 +8,11 @@ import os
 import subprocess
 import sys
 import textwrap
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from celery.signals import task_failure, task_postrun, task_prerun
@@ -136,12 +139,12 @@ def test_excluded_urls_cover_probes_and_accept_more_from_the_environment(monkeyp
 
 
 def test_request_produces_a_server_span_with_the_request_id(tracing, metric_reader):
-    from app.main import request_id_middleware
+    from app.core.request_id import RequestIdMiddleware
 
     tracer_provider, exporter = tracing
     meter_provider, reader = metric_reader
     app = FastAPI()
-    app.middleware("http")(request_id_middleware)
+    app.add_middleware(RequestIdMiddleware)
 
     @app.get("/items/{item_id}")
     def get_item(item_id: str):
@@ -183,11 +186,11 @@ def test_request_id_from_header_keeps_plain_ids_only():
 
 
 def test_oversized_or_unsafe_request_ids_are_replaced(tracing):
-    from app.main import request_id_middleware
+    from app.core.request_id import RequestIdMiddleware
 
     tracer_provider, exporter = tracing
     app = FastAPI()
-    app.middleware("http")(request_id_middleware)
+    app.add_middleware(RequestIdMiddleware)
 
     @app.get("/items")
     def items():
@@ -344,6 +347,61 @@ def test_gauge_cache_keeps_the_last_snapshot_when_the_database_fails():
     assert empty.get() is None
 
 
+def test_a_slow_reload_blocks_neither_the_export_nor_storage_writes():
+    """The gauge callbacks run on the exporter thread: a hanging database must not stall it or the writers."""
+    release = threading.Event()
+    loads = []
+
+    def loader():
+        loads.append(1)
+        if len(loads) > 1:
+            release.wait(5)  # the second load hangs, like a dead pooled connection
+        return metrics.UsageSnapshot(used_bytes=len(loads), object_count=1, limit_bytes=10)
+
+    cache = metrics.UsageSnapshotCache(loader, ttl_seconds=0)
+    try:
+        assert cache.get().used_bytes == 1  # the first load is waited for
+        started = time.monotonic()
+        assert cache.get().used_bytes == 1  # stale: returns at once while the reload hangs
+        cache.note_totals(used_bytes=9, object_count=2, limit_bytes=10)  # a storage write does not block
+        assert cache.get().used_bytes == 9
+        assert time.monotonic() - started < 1
+        assert len(loads) == 2  # one reload at a time
+    finally:
+        release.set()
+        cache.wait_for_refresh(5)
+    assert cache.get().used_bytes == 2
+
+
+def test_the_first_load_is_waited_for_only_briefly():
+    release = threading.Event()
+    cache = metrics.UsageSnapshotCache(
+        lambda: release.wait(5) and metrics.UsageSnapshot(used_bytes=1, object_count=1, limit_bytes=10),
+        first_load_wait_seconds=0.05,
+    )
+    try:
+        assert cache.get() is None  # no values yet; the export goes on without them
+    finally:
+        release.set()
+        cache.wait_for_refresh(5)
+    assert cache.get().used_bytes == 1
+
+
+@pytest.mark.parametrize(
+    ("pool", "forks"),
+    [("prefork", True), ("processes", True), (None, True), ("solo", False), ("threads", False), ("no-such-pool", True)],
+)
+def test_worker_pool_detection_resolves_aliases(pool, forks):
+    from celery.concurrency import get_implementation
+
+    from app.workers.observability import _is_prefork
+
+    worker = SimpleNamespace(pool_cls=pool)
+    assert _is_prefork(worker) is forks
+    if pool == "processes":
+        assert _is_prefork(SimpleNamespace(pool_cls=get_implementation("processes"))) is True
+
+
 def test_gauge_queries_run_with_instrumentation_suppressed(metric_reader):
     provider, reader = metric_reader
     seen = []
@@ -394,6 +452,81 @@ def test_json_log_line_has_core_fields_trace_ids_and_extras(tracing):
     assert entry["trace_id"] == format(context.trace_id, "032x")
     assert entry["span_id"] == format(context.span_id, "016x")
     assert entry["origins"] == ["https://app.firebim.org"]
+    assert entry["trace_sampled"] is True
+
+
+def test_json_log_line_marks_unsampled_traces():
+    from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags
+
+    unsampled = SpanContext(trace_id=0x1, span_id=0x2, is_remote=False, trace_flags=TraceFlags(TraceFlags.DEFAULT))
+    with trace.use_span(NonRecordingSpan(unsampled)):
+        entry = json.loads(JsonLogFormatter("firebim-api").format(_record()))
+    assert entry["trace_id"] == format(1, "032x")
+    assert entry["trace_sampled"] is False
+
+
+def test_request_id_is_set_while_the_response_is_sent():
+    """uvicorn writes its access log line from inside send(), after the app has returned the response."""
+    from app.core.observability import get_request_id
+    from app.core.request_id import RequestIdMiddleware
+
+    inner = FastAPI()
+
+    @inner.get("/items")
+    def items():
+        return {"ok": True}
+
+    inner.add_middleware(RequestIdMiddleware)
+    seen: dict = {}
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            seen["request_id_in_context"] = get_request_id()
+            seen["headers"] = dict(message["headers"])
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": "/items",
+        "raw_path": b"/items",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"host", b"api"), (b"x-request-id", b"req-42")],
+        "client": ("127.0.0.1", 1234),
+        "server": ("api", 80),
+    }
+    asyncio.run(inner(scope, receive, send))
+    assert seen["request_id_in_context"] == "req-42"
+    assert seen["headers"][b"x-request-id"] == b"req-42"
+    assert get_request_id() is None  # reset afterwards
+
+
+@pytest.mark.parametrize(
+    ("url", "excluded"),
+    [
+        ("http://api:8000/livez", True),
+        ("http://api:8000/readyz", True),
+        ("http://api:8000/health", True),
+        ("https://api.example.org/metrics", True),
+        ("http://api:8000/rules/health", False),
+        ("http://api:8000/ontologies/ifc/health", False),
+        ("http://api:8000/ifc-models/metrics", False),
+        ("http://api:8000/health\n", False),
+        ("http://api:8000/healthz", False),
+    ],
+)
+def test_probe_exclusions_match_only_the_probe_paths(url, excluded, monkeypatch):
+    from opentelemetry.util.http import parse_excluded_urls
+
+    monkeypatch.delenv("OTEL_PYTHON_FASTAPI_EXCLUDED_URLS", raising=False)
+    monkeypatch.delenv("OTEL_PYTHON_EXCLUDED_URLS", raising=False)
+    assert parse_excluded_urls(telemetry.excluded_urls()).url_disabled(url) is excluded
 
 
 def test_json_log_line_without_a_span_and_with_an_exception():

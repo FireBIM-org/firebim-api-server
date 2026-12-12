@@ -2,7 +2,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from botocore.exceptions import ClientError
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.admin import router as admin_router
@@ -26,8 +26,8 @@ from app.core.config import settings
 from app.core.errors import install_error_handlers
 from app.core.log_config import configure_logging
 from app.core.metrics import register_usage_gauges
-from app.core.observability import request_id_from_header, reset_request_id, set_request_id
 from app.core.rate_limit import RateLimitMiddleware
+from app.core.request_id import RequestIdMiddleware
 from app.core.s3 import BUCKET_NAME, s3_client
 from app.core.security_headers import SecurityHeadersMiddleware
 from app.core.telemetry import (
@@ -35,7 +35,6 @@ from app.core.telemetry import (
     init_telemetry,
     instrument_fastapi_app,
     service_name_for,
-    set_request_id_attribute,
 )
 from app.models.database import init_db
 from app.storage.demo_content_bootstrap import bootstrap_default_demo_content
@@ -161,19 +160,7 @@ app.add_middleware(
 )
 
 
-@app.middleware("http")
-async def request_id_middleware(request: Request, call_next):
-    """Give every request an id: in log lines, on the request span and in the X-Request-ID response header."""
-    request_id = request_id_from_header(request.headers.get("x-request-id"))
-    token = set_request_id(request_id)
-    request.state.request_id = request_id
-    set_request_id_attribute(request_id)
-    try:
-        response = await call_next(request)
-    finally:
-        reset_request_id(token)
-    response.headers["X-Request-ID"] = request_id
-    return response
+app.add_middleware(RequestIdMiddleware)
 
 
 app.add_middleware(SecurityHeadersMiddleware)

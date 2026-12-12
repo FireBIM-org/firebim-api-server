@@ -33,12 +33,13 @@ _RECORD_ATTRS = frozenset(vars(logging.LogRecord("", logging.INFO, "", 0, "", ()
 _UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
 
 
-def _trace_ids() -> tuple[str | None, str | None]:
-    """Trace/span id of the span active while logging (formatting runs synchronously in the logging call)."""
+def _trace_ids() -> tuple[str | None, str | None, bool | None]:
+    """Trace/span id of the span active while logging (formatting runs synchronously in the logging call), and whether
+    that trace is sampled, i.e. exported: with ratio sampling most trace ids have no trace behind them."""
     context = trace.get_current_span().get_span_context()
     if not context.is_valid:
-        return None, None
-    return format(context.trace_id, "032x"), format(context.span_id, "016x")
+        return None, None, None
+    return format(context.trace_id, "032x"), format(context.span_id, "016x"), context.trace_flags.sampled
 
 
 class JsonLogFormatter(logging.Formatter):
@@ -49,7 +50,7 @@ class JsonLogFormatter(logging.Formatter):
         self.service = service
 
     def format(self, record: logging.LogRecord) -> str:
-        trace_id, span_id = _trace_ids()
+        trace_id, span_id, sampled = _trace_ids()
         payload: dict[str, Any] = {
             "timestamp": datetime.fromtimestamp(record.created, UTC).isoformat(timespec="milliseconds"),
             "level": record.levelname,
@@ -59,6 +60,8 @@ class JsonLogFormatter(logging.Formatter):
             "span_id": span_id,
             "service": self.service,
         }
+        if sampled is not None:
+            payload["trace_sampled"] = sampled  # false: the trace was not exported (ratio sampling)
         request_id = get_request_id()
         if request_id:
             payload["request_id"] = request_id
