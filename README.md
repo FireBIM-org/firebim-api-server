@@ -95,7 +95,7 @@ To run the same checks as CI in a Linux container, run:
 
 ```bash
 docker run --rm -v ${PWD}:/app -w /app -e UV_PROJECT_ENVIRONMENT=/tmp/venv \
-  ghcr.io/astral-sh/uv:python3.12-bookworm-slim \
+  ghcr.io/astral-sh/uv:python3.13-bookworm-slim \
   sh -lc "uv sync --frozen && uv run ruff format --check . && uv run ruff check . && uv run pytest -q"
 ```
 

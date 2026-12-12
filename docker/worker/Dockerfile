@@ -1,5 +1,5 @@
 # Stage 1: Build
-FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim AS builder
+FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim AS builder
 
 ARG APT_CACHE_BUSTER
 # Install curl for healthchecks
@@ -17,9 +17,9 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --package firebim-api-server --group worker --no-dev
 
 # Stage 2: Runtime
-# Must use the same Python minor version as the builder stage: the virtualenv
-# is copied over and only works with the interpreter it was built for.
-FROM python:3.12-slim-bookworm AS runtime
+# Must use the same Python minor version as the builder stage and .python-version:
+# the virtualenv is copied over and only works with the interpreter it was built for.
+FROM python:3.13-slim-bookworm AS runtime
 
 ARG APT_CACHE_BUSTER
 # Patch OS-level vulnerabilities (CVE-2026-28390: libssl3/openssl)
