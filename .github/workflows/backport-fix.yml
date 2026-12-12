@@ -13,7 +13,9 @@ on:
         type: string
 
 permissions:
+  actions: write # start CI on the backport branch
   contents: write
+  issues: write # create the backport label if missing
   pull-requests: write
 
 jobs:
@@ -45,7 +47,8 @@ jobs:
 
           SHORT_SHA="${{ inputs.commit_sha }}"
           SHORT_SHA="${SHORT_SHA::7}"
-          BRANCH="backport/${SHORT_SHA}-to-$(echo '${{ inputs.release_branch }}' | sed 's|/|-|g')"
+          # The branch-name ruleset only allows feature/, hotfix/, release/ (and bot) branches.
+          BRANCH="hotfix/backport-${SHORT_SHA}-to-$(echo '${{ inputs.release_branch }}' | sed 's|/|-|g')"
 
           git checkout -b "$BRANCH"
 
@@ -65,6 +68,8 @@ jobs:
         run: |
           COMMIT_MSG="$(git log -1 --format='%s' "${{ inputs.commit_sha }}")"
 
+          gh label create backport --color 5319e7 --description "Cherry-pick into a release branch" --force
+
           gh pr create \
             --title "backport: ${COMMIT_MSG}" \
             --body "Cherry-pick of \`${{ inputs.commit_sha }}\` into \`${{ inputs.release_branch }}\`.
@@ -74,3 +79,7 @@ jobs:
           **Triggered by:** @${{ github.actor }}" \
             --base "${{ inputs.release_branch }}" \
             --label "backport"
+
+          # PRs opened with GITHUB_TOKEN don't trigger CI; start it explicitly so the
+          # required checks report on the backport commit.
+          gh workflow run ci.yml --ref "${{ steps.cherry.outputs.branch }}"

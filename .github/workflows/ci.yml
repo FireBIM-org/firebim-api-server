@@ -5,6 +5,10 @@ on:
   # checks, so they must report on every PR or docs-only PRs can't merge.
   pull_request:
     branches: [main, 'release/*']
+  # Lets the backport workflow start CI on its branch: PRs it opens with
+  # GITHUB_TOKEN don't trigger pull_request runs, but dispatch runs do count
+  # as the required checks on that commit.
+  workflow_dispatch:
   push:
     branches: [main, 'release/*']
     paths-ignore:
