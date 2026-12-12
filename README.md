@@ -234,9 +234,9 @@ before ever running `alembic upgrade` there.
 `ADMIN_GROUP` (`firebim-admins`). Authentik's default `profile` scope mapping emits `groups` (the names of the user's
 groups), and because the provider sets `include_claims_in_id_token: true` those claims are in the JWT access token
 too. To make someone an admin, add them to the `firebim-admins` group in Authentik (this repo's local blueprint
-creates it for compose; the firebim-deploy blueprint, `apps/authentik/blueprints/firebim.yaml`, creates it for the
-deployed environments). It takes effect with their next access token: up to 60 minutes with the local blueprint, up
-to 5 minutes in the deployed environments, or at once after signing out and back in. If a token has no `groups`
+creates it for compose; the deployed environments' Authentik configuration must create it too). It takes effect with
+their next access token: up to the access token lifetime (60 minutes with the local blueprint), or at once after
+signing out and back in. If a token has no `groups`
 claim at all, the API asks the OIDC userinfo endpoint (found through discovery at `AUTHENTIK_INTERNAL_URL`, else the
 issuer) with the same token and caches the answer per token for up to 5 minutes.
 
