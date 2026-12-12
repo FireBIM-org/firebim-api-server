@@ -10,7 +10,7 @@ import ifctester.reporter
 from sqlmodel import Session, select
 
 from app.core.s3 import BUCKET_NAME, s3_client
-from app.models.database import engine, get_db
+from app.models.database import engine
 from app.models.models import IfcModel
 from app.storage.quota import account_write
 from app.workers.celery_app import celery_app
@@ -28,6 +28,28 @@ def _put_json(key: str, payload, *, user_id: str | None = None) -> None:
 def _model_owner(model_id) -> str | None:
     with Session(engine) as db:
         return db.exec(select(IfcModel.user_id).where(IfcModel.id == model_id)).first()
+
+
+def _finish_model(model_id, status: str, *, result_key: str | None = None) -> None:
+    """Record the outcome on the model row: ``completed`` (with its result) or ``failed``."""
+    with Session(engine) as db:
+        ifc_model = db.exec(select(IfcModel).where(IfcModel.id == model_id)).first()
+        if ifc_model is None:
+            return
+        ifc_model.processing_status = status
+        if status == "completed":
+            ifc_model.processed = True
+            ifc_model.result_key = result_key
+        db.add(ifc_model)
+        db.commit()
+
+
+def _mark_model_failed(model_id) -> None:
+    """Best effort: a model whose processing failed must not stay "processing" forever."""
+    try:
+        _finish_model(model_id, "failed")
+    except Exception:
+        logger.warning("Could not mark model %s as failed", model_id, exc_info=True)
 
 
 def _is_redelivery(task) -> bool:
@@ -53,6 +75,7 @@ def process_model(self, model_id, s3_key):
     Process an IFC model file asynchronously.
     """
     if (refused := _refuse_redelivery(self, id=model_id)) is not None:
+        _mark_model_failed(model_id)
         return refused
     try:
         # Download file from S3
@@ -80,16 +103,12 @@ def process_model(self, model_id, s3_key):
         os.unlink(temp_path)
 
         # Update database with result information
-        db = next(get_db())
-        ifc_model = db.exec(select(IfcModel).where(IfcModel.id == model_id)).first()
-        if ifc_model:
-            ifc_model.processed = True
-            ifc_model.result_key = result_key
-            db.commit()
+        _finish_model(model_id, "completed", result_key=result_key)
 
         return {"status": "success", "id": model_id, "result_key": result_key, "stats": stats}
 
     except Exception as e:
+        _mark_model_failed(model_id)
         return {"status": "error", "id": model_id, "error": str(e)}
 
 

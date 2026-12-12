@@ -224,10 +224,10 @@ before ever running `alembic upgrade` there.
 | --- | --- |
 | `GET /admin/overview` | User counts (total, active, new in 7/30 days, seen in 7 days), IFC/IDS counts by processing state, `StorageSummary` |
 | `GET /admin/users?search=&limit=50&offset=0&sort=created_at\|last_seen_at\|storage_bytes\|username&order=desc\|asc` | `{items: AdminUser[], total}`; `search` matches username or email (case-insensitive), `limit` ≤ 200 |
-| `GET /admin/users/{user_id}` | `AdminUserDetail`: the user, their 10 newest IFC models and IDS files, and a live per-prefix listing of their objects |
+| `GET /admin/users/{user_id}` | `AdminUserDetail`: the user, their 10 newest IFC models and IDS files, and a live per-prefix listing of their objects (at most 200 prefixes or 15 s; `storage_by_prefix_complete` is false when it stopped early) |
 | `PATCH /admin/users/{user_id}` `{"is_active": bool}` | `AdminUser`; deactivating yourself is 400 `CANNOT_DEACTIVATE_SELF` |
 | `GET /admin/storage?top=10` | `StorageSummary` plus `top_users` |
-| `POST /admin/storage/reconcile` | Reconciles synchronously and returns `StorageSummary` (409 `RECONCILE_IN_PROGRESS`, 502 `RECONCILE_FAILED`); rate limited as an expensive route |
+| `POST /admin/storage/reconcile` | Reconciles synchronously and returns `StorageSummary` (409 `RECONCILE_IN_PROGRESS`, 502 `RECONCILE_FAILED`); rate limited as an expensive route. A large bucket can take longer than the webapp proxy waits (120 s): the reconcile still finishes, and until then a retry answers 409. Prefer `python -m app.storage.reconcile` or the CronJob for big buckets |
 | `GET /admin/system` | Build info, environment, database/S3/Celery/Authentik checks and the configured limits |
 
 `GET /users/me` returns `is_admin`. A user is an admin when the verified access token's `groups` claim contains

@@ -8,6 +8,8 @@ one or two hundred rows.
 from __future__ import annotations
 
 import logging
+import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 from urllib.parse import quote
@@ -53,6 +55,8 @@ USER_USAGE = StorageUsageUser.__table__
 RECENT_ITEMS = 10
 # Upper bound on S3 listings for one user's storage breakdown (6 user-scoped roots + one per model/IDS prefix).
 MAX_BREAKDOWN_LISTINGS = 200
+# Total time for one user's per-prefix listing; past it the breakdown is returned incomplete.
+BREAKDOWN_TIME_BUDGET_SECONDS = 15.0
 
 UserSort = Literal["created_at", "last_seen_at", "storage_bytes", "username"]
 SortOrder = Literal["desc", "asc"]
@@ -152,9 +156,15 @@ def list_users(
 
 
 def _user_storage_breakdown(
-    user_id: str, model_ids: list[str], ids_ids: list[str]
+    user_id: str,
+    model_ids: list[str],
+    ids_ids: list[str],
+    *,
+    budget_seconds: float = BREAKDOWN_TIME_BUDGET_SECONDS,
+    clock: Callable[[], float] = time.monotonic,
 ) -> tuple[list[StoragePrefixUsage], bool]:
-    """List the user's objects (user-scoped roots, then per-upload prefixes) and total them per top-level prefix."""
+    """List the user's objects (user-scoped roots, then per-upload prefixes) and total them per top-level prefix.
+    Stops, and reports the breakdown as incomplete, after MAX_BREAKDOWN_LISTINGS prefixes or ``budget_seconds``."""
     user_segment = quote(user_id, safe="")
     prefixes = [f"{root}/{user_segment}/" for root in quota.USER_SCOPED_ROOTS]
     prefixes += [f"{head}/{model_id}/" for model_id in model_ids for head in ("models", "results")]
@@ -162,7 +172,11 @@ def _user_storage_breakdown(
     complete = len(prefixes) <= MAX_BREAKDOWN_LISTINGS
     totals: dict[str, list[int]] = {}
     client, bucket = core_s3.s3_client, core_s3.BUCKET_NAME
+    deadline = clock() + budget_seconds
     for prefix in prefixes[:MAX_BREAKDOWN_LISTINGS]:
+        if clock() >= deadline:
+            complete = False
+            break
         for key, size in list_bucket_objects(client, bucket, prefix=prefix):
             entry = totals.setdefault(quota.prefix_for_key(key), [0, 0])
             entry[0] += size
@@ -189,6 +203,8 @@ def get_user(user_id: str, db: Session = Depends(get_db)) -> AdminUserDetail:
         .order_by(IdsFile.created_at.desc(), IdsFile.id)
     ).all()
 
+    # Return the pooled connection before the S3 listing, which can take seconds: the rows above are plain tuples.
+    db.close()
     try:
         by_prefix, complete = _user_storage_breakdown(user_id, [m.id for m in models], [i.id for i in ids_files])
     except Exception:
@@ -268,8 +284,9 @@ def overview(db: Session = Depends(get_db)) -> AdminOverview:
     models = db.exec(
         select(
             func.count(),
-            _count_when(and_(IfcModel.processed == false(), IfcModel.processing_status != "processing")),
+            _count_when(and_(IfcModel.processed == false(), IfcModel.processing_status == "pending")),
             _count_when(and_(IfcModel.processed == false(), IfcModel.processing_status == "processing")),
+            _count_when(and_(IfcModel.processed == false(), IfcModel.processing_status == "failed")),
             _count_when(IfcModel.processed == true()),
         ).select_from(IfcModel)
     ).one()
@@ -288,7 +305,8 @@ def overview(db: Session = Depends(get_db)) -> AdminOverview:
             ids_files=int(ids_files),
             models_pending=int(models[1]),
             models_processing=int(models[2]),
-            models_processed=int(models[3]),
+            models_failed=int(models[3]),
+            models_processed=int(models[4]),
         ),
         storage=quota.get_storage_summary(),
         generated_at=now,

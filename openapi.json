@@ -6427,6 +6427,10 @@
             "type": "integer",
             "title": "Models Processing"
           },
+          "models_failed": {
+            "type": "integer",
+            "title": "Models Failed"
+          },
           "models_processed": {
             "type": "integer",
             "title": "Models Processed"
@@ -6438,6 +6442,7 @@
           "ids_files",
           "models_pending",
           "models_processing",
+          "models_failed",
           "models_processed"
         ],
         "title": "AdminContentCounts"
@@ -7202,6 +7207,7 @@
         "properties": {
           "file": {
             "type": "string",
+            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File"
           }
@@ -7216,6 +7222,7 @@
         "properties": {
           "file": {
             "type": "string",
+            "format": "binary",
             "contentMediaType": "application/octet-stream",
             "title": "File"
           }
