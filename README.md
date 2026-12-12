@@ -143,7 +143,9 @@ resolved against the index's `base_url`.
 
 A user-supplied `source_url` (anything other than `ONTOLOGY_REGISTRY_URL`) and every URL its index lists are
 only fetched from public http(s) hosts: URLs with credentials, and hosts that resolve to private, loopback,
-link-local or other internal addresses, are refused with 400, and each redirect hop is checked again. Set
+link-local or other internal addresses, are refused with 400, and each redirect hop is checked again. The request
+goes to an address that passed the check rather than to the hostname, so a second DNS answer (DNS rebinding)
+cannot point it at an internal host, and proxy settings from the environment are ignored. Set
 `ONTOLOGY_SYNC_ALLOWED_HOSTS` (comma list, `.example.org` matches subdomains) to restrict the hosts further.
 Fetches from such sources are also bounded: a response larger than `ONTOLOGY_SYNC_MAX_FETCH_BYTES` (50 MiB) is
 abandoned, and `ONTOLOGY_SYNC_TIMEOUT_SECONDS` is the deadline for each whole fetch, redirects included.

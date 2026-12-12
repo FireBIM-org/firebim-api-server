@@ -5,6 +5,12 @@ address its host resolves to is public: loopback, private, link-local (incl. the
 endpoint), shared, reserved, multicast and unspecified ranges are refused, as are IPv6 forms that embed such an
 IPv4 address. Redirects are followed by hand so every hop is checked the same way.
 
+The request is then sent to one of the addresses that were checked, never to the hostname: connecting by name would
+resolve it a second time, and a DNS server that answers with a public address for the check and an internal one for
+the connection (DNS rebinding) would get past the guard. The ``Host`` header and the TLS server name (SNI, also used
+to verify the certificate) still carry the hostname. Proxy settings from the environment are ignored for the same
+reason: a proxy would resolve the name itself.
+
 A fetch is also bounded in size and time: the body is streamed and abandoned once it passes ``max_bytes`` (a larger
 ``Content-Length`` is refused before reading), and ``timeout`` is a deadline for the whole fetch, redirects included,
 not just for each network operation. Both raise :class:`FetchLimitError`, an ``httpx.HTTPError``.
@@ -87,13 +93,17 @@ def check_url(url: str, *, allowed_hosts: Iterable[str] = ()) -> SplitResult:
     return parts
 
 
-def resolve_and_check(url: str, *, allowed_hosts: Iterable[str] = (), resolver: Resolver | None = None) -> None:
-    """``check_url`` plus DNS: every address the host resolves to must be public."""
+def resolve_and_check(
+    url: str, *, allowed_hosts: Iterable[str] = (), resolver: Resolver | None = None
+) -> list[IPAddress]:
+    """``check_url`` plus DNS: every address the host resolves to must be public. Returns those addresses, in the
+    resolver's order and without duplicates; connect only to these."""
     parts = check_url(url, allowed_hosts=allowed_hosts)
     port = parts.port or (443 if parts.scheme == "https" else 80)
     addresses = list((resolver or _system_resolver)(parts.hostname or "", port))
     if not addresses:
         raise UnsafeUrlError(f"host {parts.hostname!r} did not resolve")
+    checked: list[IPAddress] = []
     for raw in addresses:
         try:
             address = ipaddress.ip_address(raw.split("%", 1)[0])
@@ -101,6 +111,9 @@ def resolve_and_check(url: str, *, allowed_hosts: Iterable[str] = (), resolver: 
             raise UnsafeUrlError(f"host {parts.hostname!r} resolved to an invalid address") from exc
         if not is_public_address(address):
             raise UnsafeUrlError(f"host {parts.hostname!r} resolves to a non-public address")
+        if address not in checked:
+            checked.append(address)
+    return checked
 
 
 def _remaining(deadline: float, timeout: float, clock: Callable[[], float]) -> float:
@@ -127,6 +140,25 @@ def _read_capped(
     return b"".join(chunks)
 
 
+def _open_pinned(client: httpx.Client, url: str, addresses: list[IPAddress], timeout: httpx.Timeout) -> httpx.Response:
+    """Send ``GET url`` to the first of ``addresses`` that accepts a connection, keeping the hostname in the ``Host``
+    header and as the TLS server name. Returns an open streaming response; the caller closes it."""
+    target = httpx.URL(url)
+    headers = {"Host": target.netloc.decode("ascii")}
+    extensions = {"sni_hostname": target.raw_host.decode("ascii")}
+    last_error: httpx.ConnectError | None = None
+    for address in addresses:
+        request = client.build_request(
+            "GET", target.copy_with(host=str(address)), headers=headers, timeout=timeout, extensions=extensions
+        )
+        try:
+            return client.send(request, stream=True)
+        except httpx.ConnectError as exc:  # nothing was sent yet, so the next address is safe to try
+            last_error = exc
+    assert last_error is not None  # resolve_and_check never returns an empty list
+    raise last_error
+
+
 def fetch_public_url(
     url: str,
     *,
@@ -142,18 +174,24 @@ def fetch_public_url(
     (FetchLimitError when the body passes ``max_bytes`` or the whole fetch takes longer than ``timeout`` seconds)."""
     allowed = list(allowed_hosts)
     deadline = clock() + timeout
-    with httpx.Client(follow_redirects=False, headers=headers, transport=transport) as client:
-        current = url
-        for _ in range(MAX_REDIRECTS + 1):
-            resolve_and_check(current, allowed_hosts=allowed, resolver=resolver)
-            # Each network operation may only use what is left of the overall deadline.
-            request_timeout = httpx.Timeout(_remaining(deadline, timeout, clock))
-            with client.stream("GET", current, timeout=request_timeout) as response:
+    current = url
+    for _ in range(MAX_REDIRECTS + 1):
+        addresses = resolve_and_check(current, allowed_hosts=allowed, resolver=resolver)
+        # Each network operation may only use what is left of the overall deadline.
+        request_timeout = httpx.Timeout(_remaining(deadline, timeout, clock))
+        # A client per hop: a pooled TLS connection to one hostname is never reused for another hostname that
+        # happens to share its address. trust_env=False: no proxy from HTTP(S)_PROXY/ALL_PROXY resolves the name.
+        with httpx.Client(follow_redirects=False, headers=headers, transport=transport, trust_env=False) as client:
+            response = _open_pinned(client, current, addresses, request_timeout)
+            try:
                 if response.is_redirect and "location" in response.headers:
-                    current = urljoin(str(response.url), response.headers["location"])
+                    # Relative to the URL as requested (the hostname), not the address it was sent to.
+                    current = urljoin(current, response.headers["location"])
                     continue
                 response.raise_for_status()
                 return _read_capped(response, max_bytes=max_bytes, deadline=deadline, timeout=timeout, clock=clock)
+            finally:
+                response.close()
     raise UnsafeUrlError(f"too many redirects (more than {MAX_REDIRECTS})")
 
 
