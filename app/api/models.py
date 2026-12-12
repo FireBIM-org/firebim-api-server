@@ -1,3 +1,4 @@
+import logging
 import uuid
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -17,6 +18,8 @@ from app.models.models import IfcEntity, IfcModel, IfcProperty, IfcQuantity, Use
 from app.schemas.models import IfcSqlDataUpload
 from app.storage.quota import delete_object_accounted
 from app.workers.celery_app import celery_app
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/ifc-models", tags=["ifc-models"])
 
@@ -223,7 +226,7 @@ async def delete_model(id: str, db: Session = Depends(get_db), current_user: Use
             delete_object_accounted(s3_client, BUCKET_NAME, key, user_id=model.user_id)
         except Exception as e:
             # Best effort: log and continue
-            print(f"Failed to delete S3 object {key}: {e}")
+            logger.warning("Failed to delete S3 object %s: %s", key, e)
 
     # 4. DB Deletion (Cascades to IfcEntity, IfcProperty, IfcQuantity, CheckResult)
     db.delete(model)

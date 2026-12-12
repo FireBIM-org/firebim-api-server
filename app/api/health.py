@@ -24,8 +24,6 @@ CELERY_PING_TIMEOUT_SECONDS = 2.0
 
 
 async def _run_check(func):
-    if settings.ENVIRONMENT == "test":
-        return func()
     return await asyncio.wait_for(asyncio.to_thread(func), timeout=CHECK_TIMEOUT_SECONDS)
 
 
