@@ -88,6 +88,13 @@ async def get_current_user(
             db.commit()
             db.refresh(user)
 
+    # Return the connection to the pool now. A session holds its connection from
+    # the first query until it closes, and most authenticated routes (lexicon,
+    # ontologies, rulebuilder) never use the database, so keeping it would tie up
+    # a pooled connection for the whole request. Closing detaches `user` with its
+    # columns loaded; a route that uses the same session gets a fresh connection
+    # when it next queries.
+    db.close()
     return user
 
 
