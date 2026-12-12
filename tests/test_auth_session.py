@@ -2,7 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.security import HTTPAuthorizationCredentials
@@ -26,11 +26,17 @@ def _authenticate(db: Session, claims: dict) -> User:
     jwks_client = MagicMock()
     jwks_client.get_signing_key_from_jwt.return_value = SimpleNamespace(key="unused")
     credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials="token")
+    request = SimpleNamespace(state=SimpleNamespace())
     with (
         patch("app.auth.jwt.get_jwks_client", return_value=jwks_client),
         patch("app.auth.jwt.jwt.decode", return_value=claims),
+        # Activity tracking opens its own short-lived session; it is tested in its own module.
+        patch("app.auth.jwt.record_user_activity", new_callable=AsyncMock) as record_activity,
     ):
-        return asyncio.run(get_current_user(credentials=credentials, db=db))
+        user = asyncio.run(get_current_user(request=request, credentials=credentials, db=db))
+    assert request.state.token_claims == claims
+    record_activity.assert_awaited_once_with(user.id)
+    return user
 
 
 @pytest.mark.parametrize(
