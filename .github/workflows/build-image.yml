@@ -85,7 +85,36 @@ jobs:
             type=raw,value=production-${{ inputs.version }},enable=${{ github.event_name == 'workflow_dispatch' }}
             type=raw,value=latest,enable=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
+      # Build into the runner's Docker daemon and scan before anything is pushed:
+      # a failing scan must leave nothing in GHCR for the image updater to deploy.
+      - name: Build image for scanning
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          load: true
+          push: false
+          tags: scan/${{ matrix.name }}:${{ steps.source.outputs.short_sha }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            GIT_COMMIT=${{ steps.source.outputs.sha }}
+            GIT_BRANCH=${{ steps.source.outputs.ref_name }}
+            BUILD_TIME=${{ steps.source.outputs.build_time }}
+            APT_CACHE_BUSTER=${{ vars.APT_CACHE_BUSTER }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Scan image
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: scan/${{ matrix.name }}:${{ steps.source.outputs.short_sha }}
+          exit-code: '1'
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+
+      # Same inputs as the scanned build, so every layer comes from the build cache.
       - id: build
+        name: Push image
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -99,15 +128,6 @@ jobs:
             BUILD_TIME=${{ steps.source.outputs.build_time }}
             APT_CACHE_BUSTER=${{ vars.APT_CACHE_BUSTER }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Scan image
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          image-ref: ${{ env.IMAGE_BASE }}/${{ matrix.name }}@${{ steps.build.outputs.digest }}
-          exit-code: '1'
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
 
       - uses: sigstore/cosign-installer@v3
 
