@@ -1,12 +1,10 @@
 name: CI
 
 on:
+  # No path filters on pull_request: Lint, Test and Build are required status
+  # checks, so they must report on every PR or docs-only PRs can't merge.
   pull_request:
     branches: [main, 'release/*']
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - '.gitignore'
   push:
     branches: [main, 'release/*']
     paths-ignore:
