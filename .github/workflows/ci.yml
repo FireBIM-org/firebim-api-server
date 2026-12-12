@@ -53,7 +53,8 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
-      - run: uv sync
+      # The worker group (ifcopenshell, ifctester) lets the Celery task tests import app.workers.celery_worker.
+      - run: uv sync --group worker
       - name: Run tests
         run: uv run pytest --cov=app --cov-report=xml --junitxml=test-results.xml
         env:

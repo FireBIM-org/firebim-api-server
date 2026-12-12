@@ -5,8 +5,11 @@ from botocore.exceptions import ClientError
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.admin import router as admin_router
 from app.api.build_info import router as build_info_router
+from app.api.checks import public_router as checks_public_router
 from app.api.checks import router as checks_router
+from app.api.graphs import public_router as graph_public_router
 from app.api.graphs import router as graph_router
 from app.api.health import router as health_router
 from app.api.ids import router as ids_router
@@ -14,22 +17,44 @@ from app.api.lexicon import router as lexicon_router
 from app.api.models import router as models_router
 from app.api.ontologies import router as ontologies_router
 from app.api.rulebuilder import router as rulebuilder_router
+from app.api.rules import public_router as rules_public_router
 from app.api.rules import router as rules_router
 from app.auth.router import router as auth_router
+from app.auth.token_identity import verify_token_subject
+from app.core.body_limit import BodySizeLimitMiddleware
 from app.core.config import settings
+from app.core.errors import install_error_handlers
+from app.core.log_config import configure_logging
+from app.core.metrics import register_usage_gauges
+from app.core.rate_limit import RateLimitMiddleware
+from app.core.request_id import RequestIdMiddleware
 from app.core.s3 import BUCKET_NAME, s3_client
+from app.core.security_headers import SecurityHeadersMiddleware
+from app.core.telemetry import (
+    API_SERVICE_NAME,
+    init_telemetry,
+    instrument_fastapi_app,
+    service_name_for,
+)
 from app.models.database import init_db
 from app.storage.demo_content_bootstrap import bootstrap_default_demo_content
 from app.storage.ontology_bootstrap import bootstrap_default_ontologies
 from app.storage.ontology_repository import OntologyRepository
+from app.storage.reconcile import start_startup_reconcile
 
 logger = logging.getLogger(__name__)
+configure_logging(service_name_for(API_SERVICE_NAME))
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
     logger.info("Database tables created successfully")
+    if settings.admin_emails:
+        logger.warning(
+            "ADMIN_EMAILS only grants admin for addresses the identity provider marks verified (email_verified), "
+            "which Authentik's self-enrollment never does; use ADMIN_GROUP or ADMIN_SUBJECTS"
+        )
     # run_migrations()
 
     try:
@@ -47,6 +72,10 @@ async def lifespan(app: FastAPI):
         else:
             raise
 
+    if settings.STORAGE_RECONCILE_ON_STARTUP:
+        # Best effort and non-blocking; a pg advisory lock keeps replicas from listing the bucket twice.
+        start_startup_reconcile()
+
     if settings.ENVIRONMENT == "local":
         seeded_ontologies = bootstrap_default_ontologies(OntologyRepository())
         logger.info(
@@ -63,19 +92,36 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="FireBIM API", lifespan=lifespan)
+def api_docs_urls(enabled: bool) -> dict[str, str | None]:
+    """FastAPI docs/schema URLs; all None when ENABLE_API_DOCS is off."""
+    if not enabled:
+        return {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    return {"docs_url": "/docs", "redoc_url": "/redoc", "openapi_url": "/openapi.json"}
+
+
+app = FastAPI(title="FireBIM API", lifespan=lifespan, **api_docs_urls(settings.ENABLE_API_DOCS))
+install_error_handlers(app)
+
+# No-op unless OTEL_EXPORTER_OTLP_ENDPOINT is set. Must run before the app serves (the middleware stack is built then).
+if init_telemetry(API_SERVICE_NAME):
+    instrument_fastapi_app(app)
+    register_usage_gauges()
 
 app.include_router(auth_router)
 app.include_router(build_info_router)
+app.include_router(graph_public_router)
 app.include_router(graph_router)
 app.include_router(models_router)
 app.include_router(ids_router)
 app.include_router(lexicon_router)
 app.include_router(ontologies_router)
 app.include_router(rulebuilder_router)
+app.include_router(rules_public_router)
 app.include_router(rules_router)
+app.include_router(checks_public_router)
 app.include_router(checks_router)
 app.include_router(health_router)
+app.include_router(admin_router)
 
 origins = settings.all_cors_origins
 
@@ -93,6 +139,23 @@ if settings.ENVIRONMENT == "local":
 
 logger.info("CORS origins: %s", origins)
 
+# Middleware added later wraps the ones added earlier. Resulting order, outermost first:
+# security headers -> request id -> CORS -> rate limit -> body size limit -> routes.
+# Rate limiting sits inside CORS so browsers can read 429 responses; the body limit only runs for admitted requests.
+app.add_middleware(
+    BodySizeLimitMiddleware,
+    max_json_body_bytes=settings.MAX_JSON_BODY_BYTES,
+    max_upload_bytes=settings.MAX_UPLOAD_BYTES,
+)
+app.add_middleware(
+    RateLimitMiddleware,
+    enabled=settings.RATE_LIMIT_ENABLED,
+    default=settings.RATE_LIMIT_DEFAULT,
+    expensive=settings.RATE_LIMIT_EXPENSIVE,
+    anon=settings.RATE_LIMIT_ANON,
+    trusted_proxy_cidrs=settings.trusted_proxy_cidrs,
+    token_verifier=verify_token_subject,
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
@@ -100,3 +163,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+app.add_middleware(RequestIdMiddleware)
+
+
+app.add_middleware(SecurityHeadersMiddleware)
