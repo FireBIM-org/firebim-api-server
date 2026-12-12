@@ -1,0 +1,19 @@
+# Hosting, build and operations files. Changes need review from the operations owner.
+# Feature code (app/, tests/, alembic/, dependencies) has no required owner.
+
+# Ownership rules
+/.github/CODEOWNERS          @KaareH
+
+# CI/CD, release and image publishing
+/.github/workflows/          @KaareH
+/.github/dependabot.yml      @KaareH
+
+# Container images
+/docker/                     @KaareH
+/.dockerignore               @KaareH
+
+# Kubernetes manifests
+/k8s/                        @KaareH
+
+# Health endpoint used by liveness/readiness probes
+/app/api/health.py           @KaareH
