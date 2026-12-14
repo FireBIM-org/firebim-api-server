@@ -71,6 +71,9 @@ all three endpoints answer within about 2.5 s even when a dependency hangs.
 - Local mode and production mode are intentionally not the same: only local mode seeds ontologies and demo content at startup.
 - `docker compose ps` only tells you that the container is running, not that the FastAPI app has completed startup.
   If `localhost:8000` closes the connection, wait for `Application startup complete.` in the API log (see step 4) before assuming startup failed.
+- RabbitMQ runs as its own `rabbitmq` user. If it exits with `.erlang.cookie: eacces` (a volume left over from an
+  older start, mostly with Podman), remove its volume once: `docker compose rm -sf rabbitmq && docker volume rm
+  firebim-api-server_rabbitmq_data`.
 
 ### Upgrading Authentik
 
