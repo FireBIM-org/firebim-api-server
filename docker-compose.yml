@@ -64,6 +64,11 @@ services:
 
   rabbitmq:
     image: rabbitmq:4-management-alpine
+    # Run as the image's rabbitmq user (uid 100) from the start, so the healthcheck below runs
+    # as that user too. As root, the first `rabbitmq-diagnostics` call can create
+    # /var/lib/rabbitmq/.erlang.cookie as root before the server does (Podman runs healthchecks
+    # right at container start), and the server then fails with ".erlang.cookie: eacces".
+    user: rabbitmq
     environment:
       RABBITMQ_DEFAULT_USER: firebim
       RABBITMQ_DEFAULT_PASS: firebim
