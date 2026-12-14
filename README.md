@@ -62,7 +62,9 @@ all three endpoints answer within about 2.5 s even when a dependency hangs.
 - Swagger UI: http://localhost:8000/docs
 - Authentik Admin: http://localhost:9080 (`akadmin` / `Password123!`, auto-initialized)
 - RabbitMQ Management: http://localhost:15672 (`firebim` / `firebim`)
-- MinIO Console: http://localhost:9001 (`minioadmin` / `minioadmin`)
+- S3 (SeaweedFS): http://localhost:9000 (access key `minioadmin` / secret `minioadmin` from `.env.example`)
+- SeaweedFS Admin UI: http://localhost:9001 (no login, localhost only); Filer UI with the stored files:
+  http://localhost:8888/buckets/firebim/
 - Mailpit (email UI): http://localhost:8025
 
 ## Local development notes

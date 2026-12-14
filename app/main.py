@@ -62,7 +62,7 @@ async def lifespan(app: FastAPI):
     except ClientError as exc:
         if exc.response["Error"]["Code"] == "404":
             if settings.S3_ENDPOINT_URL:
-                # Only auto-create buckets for S3-compatible services (MinIO)
+                # Only auto-create buckets for S3-compatible services (e.g. the local SeaweedFS)
                 s3_client.create_bucket(Bucket=BUCKET_NAME)
             else:
                 raise RuntimeError(
