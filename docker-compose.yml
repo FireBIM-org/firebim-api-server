@@ -6,10 +6,10 @@ services:
     ports:
       - "8000:8000"
     environment:
-      - S3_ENDPOINT_URL=${S3_ENDPOINT_URL-http://s3:9000}
+      - S3_ENDPOINT_URL=${S3_ENDPOINT_URL-http://s3:8333}
       - S3_BUCKET_NAME=${S3_BUCKET_NAME}
       - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID}
-      - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY-minioadmin}
+      - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY-firebim-local-secret}
       - S3_REGION=${S3_REGION}
       - POSTGRES_HOST=${POSTGRES_HOST}
       - POSTGRES_PORT=${POSTGRES_PORT}
@@ -40,11 +40,11 @@ services:
       context: .
       dockerfile: docker/worker/Dockerfile
     environment:
-      - S3_ENDPOINT_URL=${S3_ENDPOINT_URL-http://s3:9000}
+      - S3_ENDPOINT_URL=${S3_ENDPOINT_URL-http://s3:8333}
       - S3_BUCKET_NAME=${S3_BUCKET_NAME}
       - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID}
       - S3_REGION=${S3_REGION}
-      - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY-minioadmin}
+      - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY-firebim-local-secret}
       - POSTGRES_HOST=${POSTGRES_HOST}
       - POSTGRES_PORT=${POSTGRES_PORT}
       - POSTGRES_USER=${POSTGRES_USER}
@@ -101,29 +101,24 @@ services:
       timeout: 5s
       retries: 5
 
-  # Local S3-compatible storage: SeaweedFS in single-process "mini" mode. MinIO no longer
-  # publishes community images. S3 listens on 9000 as MinIO did, and the "minio" network alias
-  # keeps S3_ENDPOINT_URL=http://minio:9000 in existing .env files working.
+  # Local S3-compatible storage: SeaweedFS in single-process "mini" mode (see README,
+  # "Local S3 storage").
   s3:
     image: chrislusf/seaweedfs:4.57
-    command: mini -dir=/data -s3.port=9000
+    command: mini -dir=/data
     environment:
       # The S3 gateway accepts exactly the credentials the API and worker use.
-      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID-minioadmin}
-      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY-minioadmin}
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID-firebim-local}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY-firebim-local-secret}
     ports:
-      - "9000:9000" # S3 API
-      # Admin UI (no login) and Filer UI (browse /buckets/<bucket>), on localhost only.
-      - "127.0.0.1:9001:12535"
+      - "8333:8333" # S3 API
+      # Admin UI and Filer UI (browse /buckets/<bucket>) have no login: localhost only.
+      - "127.0.0.1:12535:12535"
       - "127.0.0.1:8888:8888"
     volumes:
       - s3_data:/data
-    networks:
-      default:
-        aliases:
-          - minio
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9000/healthz"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8333/healthz"]
       interval: 5s
       timeout: 5s
       retries: 24
