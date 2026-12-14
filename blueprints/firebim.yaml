@@ -153,6 +153,12 @@ entries:
       # logged out of FireBIM" and leaves it, so the next login went through without credentials.
       invalidation_flow: !Find [authentik_flows.flow, [slug, default-invalidation-flow]]
       client_type: confidential
+      # Only what the webapp uses. Authentik 2026.11 gives a provider that a blueprint creates no
+      # grant types at all, so on a fresh install every login failed with "Invalid grant_type for
+      # provider". (Providers from before 2026.11 were migrated to allow nearly every grant type.)
+      grant_types:
+        - authorization_code
+        - refresh_token
       client_id: !Context firebim_client_id
       client_secret: !Env [FIREBIM_CLIENT_SECRET, ""]
       redirect_uris:
