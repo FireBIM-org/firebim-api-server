@@ -195,6 +195,9 @@ services:
     image: dpage/pgadmin4:latest
     environment:
       - PGADMIN_DEFAULT_EMAIL=admin@firebim.test
+      # pgAdmin rejects reserved domains such as .test unless they are allowed here;
+      # without it the container exits on a fresh pgadmin_data volume.
+      - PGADMIN_CONFIG_ALLOW_SPECIAL_EMAIL_DOMAINS=['test']
       - PGADMIN_DEFAULT_PASSWORD=admin
       - PGADMIN_LISTEN_PORT=5050
     ports:
