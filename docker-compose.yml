@@ -133,12 +133,12 @@ services:
       AUTHENTIK_POSTGRESQL__USER: authentik
       AUTHENTIK_POSTGRESQL__PASSWORD: authentik-local-dev
       AUTHENTIK_BOOTSTRAP_PASSWORD: "Password123!"
-      AUTHENTIK_BOOTSTRAP_EMAIL: admin@firebim.local
+      AUTHENTIK_BOOTSTRAP_EMAIL: admin@firebim.test
       AUTHENTIK_EMAIL__HOST: mailpit
       AUTHENTIK_EMAIL__PORT: 1025
       AUTHENTIK_EMAIL__USE_TLS: "false"
       AUTHENTIK_EMAIL__USE_SSL: "false"
-      AUTHENTIK_EMAIL__FROM: noreply@firebim.org
+      AUTHENTIK_EMAIL__FROM: noreply@firebim.test
       AUTHENTIK_EMAIL__TIMEOUT: 10
       FIREBIM_CLIENT_ID: firebim
       FIREBIM_CLIENT_SECRET: local-dev-client-secret
@@ -165,13 +165,13 @@ services:
       AUTHENTIK_POSTGRESQL__USER: authentik
       AUTHENTIK_POSTGRESQL__PASSWORD: authentik-local-dev
       AUTHENTIK_BOOTSTRAP_PASSWORD: "Password123!"
-      AUTHENTIK_BOOTSTRAP_EMAIL: "admin@firebim.org"
+      AUTHENTIK_BOOTSTRAP_EMAIL: "admin@firebim.test"
       AUTHENTIK_BOOTSTRAP_TOKEN: "dev-api-token-not-for-production"
       AUTHENTIK_EMAIL__HOST: mailpit
       AUTHENTIK_EMAIL__PORT: 1025
       AUTHENTIK_EMAIL__USE_TLS: "false"
       AUTHENTIK_EMAIL__USE_SSL: "false"
-      AUTHENTIK_EMAIL__FROM: noreply@firebim.org
+      AUTHENTIK_EMAIL__FROM: noreply@firebim.test
       AUTHENTIK_EMAIL__TIMEOUT: 10
       FIREBIM_CLIENT_ID: firebim
       FIREBIM_CLIENT_SECRET: local-dev-client-secret
@@ -190,7 +190,7 @@ services:
   pgadmin:
     image: dpage/pgadmin4:latest
     environment:
-      - PGADMIN_DEFAULT_EMAIL=admin@firebim.org
+      - PGADMIN_DEFAULT_EMAIL=admin@firebim.test
       - PGADMIN_DEFAULT_PASSWORD=admin
       - PGADMIN_LISTEN_PORT=5050
     ports:
