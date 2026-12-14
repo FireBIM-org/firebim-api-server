@@ -10,11 +10,11 @@ ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures"
 
 API_BASE_URL = os.getenv("FIREBIM_API_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
-MINIO_ENDPOINT = os.getenv("FIREBIM_MINIO_ENDPOINT", "http://127.0.0.1:9000").rstrip("/")
-MINIO_REGION = os.getenv("FIREBIM_MINIO_REGION", "us-east-1")
-MINIO_BUCKET = os.getenv("FIREBIM_MINIO_BUCKET", "firebim")
-MINIO_ACCESS_KEY = os.getenv("FIREBIM_MINIO_ACCESS_KEY", "minioadmin")
-MINIO_SECRET_KEY = os.getenv("FIREBIM_MINIO_SECRET_KEY", "minioadmin")
+S3_ENDPOINT = os.getenv("FIREBIM_S3_ENDPOINT", "http://127.0.0.1:8333").rstrip("/")
+S3_REGION = os.getenv("FIREBIM_S3_REGION", "us-east-1")
+S3_BUCKET = os.getenv("FIREBIM_S3_BUCKET", "firebim")
+S3_ACCESS_KEY = os.getenv("FIREBIM_S3_ACCESS_KEY", "firebim-local")
+S3_SECRET_KEY = os.getenv("FIREBIM_S3_SECRET_KEY", "firebim-local-secret")
 
 BUILDING_FIXTURES = {
     "ifc-inspired-small": "building_small_ifc_inspired.ttl",
@@ -27,21 +27,21 @@ BUILDING_FIXTURES = {
 def ensure_bucket() -> None:
     client = boto3.client(
         "s3",
-        endpoint_url=MINIO_ENDPOINT,
-        aws_access_key_id=MINIO_ACCESS_KEY,
-        aws_secret_access_key=MINIO_SECRET_KEY,
-        region_name=MINIO_REGION,
+        endpoint_url=S3_ENDPOINT,
+        aws_access_key_id=S3_ACCESS_KEY,
+        aws_secret_access_key=S3_SECRET_KEY,
+        region_name=S3_REGION,
     )
     existing = {item["Name"] for item in client.list_buckets().get("Buckets", [])}
-    if MINIO_BUCKET in existing:
-        print(f"[ok] MinIO bucket exists: {MINIO_BUCKET}")
+    if S3_BUCKET in existing:
+        print(f"[ok] S3 bucket exists: {S3_BUCKET}")
         return
 
-    create_kwargs = {"Bucket": MINIO_BUCKET}
-    if MINIO_REGION != "us-east-1":
-        create_kwargs["CreateBucketConfiguration"] = {"LocationConstraint": MINIO_REGION}
+    create_kwargs = {"Bucket": S3_BUCKET}
+    if S3_REGION != "us-east-1":
+        create_kwargs["CreateBucketConfiguration"] = {"LocationConstraint": S3_REGION}
     client.create_bucket(**create_kwargs)
-    print(f"[created] MinIO bucket: {MINIO_BUCKET}")
+    print(f"[created] S3 bucket: {S3_BUCKET}")
 
 
 def publish_building_fixtures() -> None:
