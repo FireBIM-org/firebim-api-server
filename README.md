@@ -72,6 +72,28 @@ all three endpoints answer within about 2.5 s even when a dependency hangs.
 - `docker compose ps` only tells you that the container is running, not that the FastAPI app has completed startup.
   If `localhost:8000` closes the connection, wait for `Application startup complete.` in the API log (see step 4) before assuming startup failed.
 
+### Upgrading Authentik
+
+The compose stack runs Authentik 2026.11. Authentik upgrades its database one release at a time (2025.12 → 2026.2 →
+2026.5 → 2026.8 → 2026.11) and refuses to skip one: with a local Authentik database from an older release,
+`authentik-server` and `authentik-worker` stop at startup with `Major version skips are not allowed`.
+
+Local Authentik data is disposable (the blueprint and the bootstrap settings recreate the FireBIM application and
+`akadmin`), so the quickest fix is to recreate only the Authentik database. The FireBIM database and volume are kept:
+
+```bash
+docker compose stop authentik-server authentik-worker
+docker compose exec postgres psql -U postgres -d firebim -c "DROP DATABASE authentik" -c "CREATE DATABASE authentik OWNER authentik"
+docker compose up -d authentik-server authentik-worker
+```
+
+Users you registered locally are gone afterwards. To keep them, upgrade step by step instead: set both
+`ghcr.io/goauthentik/server` tags to the next release, `docker compose up -d authentik-server authentik-worker`, wait
+until http://localhost:9080/-/health/ready/ answers 200, and repeat until 2026.11.
+
+Since 2026.11 Authentik needs a base URL: `AUTHENTIK_WEB__BASE_URL` (`http://localhost:9080`) in `docker-compose.yml`
+sets it on a new or upgraded database.
+
 ### Updating `openapi.json`
 
 Do not edit `openapi.json` manually.
