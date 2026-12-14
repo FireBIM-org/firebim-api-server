@@ -62,7 +62,9 @@ all three endpoints answer within about 2.5 s even when a dependency hangs.
 - Swagger UI: http://localhost:8000/docs
 - Authentik Admin: http://localhost:9080 (`akadmin` / `Password123!`, auto-initialized)
 - RabbitMQ Management: http://localhost:15672 (`firebim` / `firebim`)
-- MinIO Console: http://localhost:9001 (`minioadmin` / `minioadmin`)
+- S3 (SeaweedFS): http://localhost:8333 (`firebim-local` / `firebim-local-secret` from `.env.example`)
+- SeaweedFS Admin UI: http://localhost:12535 and Filer UI with the stored files:
+  http://localhost:8888/buckets/firebim/ (both without login, so only on localhost)
 - Mailpit (email UI): http://localhost:8025
 
 ## Local development notes
@@ -74,6 +76,26 @@ all three endpoints answer within about 2.5 s even when a dependency hangs.
 - RabbitMQ runs as its own `rabbitmq` user. If it exits with `.erlang.cookie: eacces` (a volume left over from an
   older start, mostly with Podman), remove its volume once: `docker compose rm -sf rabbitmq && docker volume rm
   firebim-api-server_rabbitmq_data`.
+
+### Local S3 storage (SeaweedFS)
+
+The compose stack uses [SeaweedFS](https://github.com/seaweedfs/seaweedfs) (service `s3`, `weed mini`) as its
+S3-compatible storage. It replaced MinIO in December 2026: MinIO stopped publishing its community Docker images, so
+`minio/minio` could no longer be pulled and the stack did not start. SeaweedFS is Apache-2.0 licensed, runs as a
+single container and covers everything the API uses (objects, listings, multipart uploads, creating the bucket).
+Deployed environments use external S3 and are not affected.
+
+If you created your `.env` before the switch, update the S3 settings to the new defaults from `.env.example`:
+
+```bash
+S3_ENDPOINT_URL=http://s3:8333
+S3_ACCESS_KEY_ID=firebim-local
+S3_SECRET_ACCESS_KEY=firebim-local-secret
+```
+
+Files stored in the old MinIO volume are not migrated (the API creates the bucket and seeds the demo content again
+at startup; uploaded models have to be uploaded again). Remove the old volume with
+`docker volume rm firebim-api-server_minio_data`.
 
 ### Upgrading Authentik
 
