@@ -7,11 +7,11 @@ from sqlalchemy import event
 
 from app.api import admin as admin_api
 from app.auth import admin as admin_auth
-from app.auth.admin import get_verified_claims
 from app.core.config import settings
 from app.main import app
 from app.models.models import IdsFile, IfcModel, StorageUsage, StorageUsagePrefix, StorageUsageUser, User, UserActivity
 from app.storage.reconcile import ReconcileInProgressError
+from tests.auth_helpers import admin_principal, as_principal, make_principal
 
 NOW = datetime.now(UTC)
 
@@ -24,15 +24,15 @@ def _reset_admin_caches():
 
 
 @pytest.fixture
-def admin_client(client):
-    """The shared client (test_user) with a verified token that carries the admin group."""
-    app.dependency_overrides[get_verified_claims] = lambda: {"sub": "test-sub", "groups": [settings.ADMIN_GROUP]}
+def admin_client(client, test_user):
+    """The shared client as test_user with an admin session: admin group, admin scope and step-up."""
+    as_principal(app, admin_principal(test_user))
     return client
 
 
 def _user(session, name, *, email=None, created_days_ago=0, active=True) -> User:
     user = User(
-        authentik_sub=f"sub-{name}",
+        subject=f"sub-{name}",
         username=name,
         email=email or f"{name}@example.org",
         is_active=active,
@@ -105,8 +105,8 @@ ADMIN_ROUTES = [
 
 
 @pytest.mark.parametrize(("method", "path"), ADMIN_ROUTES)
-def test_every_admin_route_rejects_non_admins(client, method, path):
-    app.dependency_overrides[get_verified_claims] = lambda: {"sub": "test-sub", "groups": ["users"]}
+def test_every_admin_route_rejects_non_admins(client, test_user, method, path):
+    as_principal(app, make_principal(test_user, groups={"users"}, scopes={"firebim:admin"}))
     response = client.request(method, path, json={"is_active": False})
     assert response.status_code == 403
     assert response.json() == {"detail": "Admin privileges required", "code": "FORBIDDEN"}
@@ -406,7 +406,7 @@ def test_system(admin_client, mock_celery, monkeypatch):
     body = admin_client.get("/admin/system").json()
     assert body["build"]["git_commit"] == "abc1234"
     assert body["environment"] == settings.ENVIRONMENT
-    assert body["checks"] == {"database": "ok", "s3": "ok", "celery": "ok", "authentik": "ok"}
+    assert body["checks"] == {"database": "ok", "s3": "ok", "celery": "ok", "auth_server": "ok"}
     assert body["limits"] == {
         "storage_hard_limit_bytes": settings.STORAGE_HARD_LIMIT_BYTES,
         "storage_user_quota_bytes": settings.STORAGE_USER_QUOTA_BYTES,

@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlmodel import Session, select
 
 from app.auth.jwt import get_current_active_user
+from app.auth.scopes import MODELS_READ, MODELS_WRITE, ScopePolicy
 from app.core.s3 import BUCKET_NAME, s3_client
 from app.core.uploads import (
     display_filename,
@@ -15,7 +16,9 @@ from app.core.uploads import (
 from app.models.database import get_db
 from app.models.models import IdsFile, User
 
-router = APIRouter(prefix="/ids-files", tags=["ids-files"])
+# IDS files are covered by the models scopes.
+scope_policy = ScopePolicy(MODELS_READ, MODELS_WRITE)
+router = APIRouter(prefix="/ids-files", tags=["ids-files"], dependencies=[Depends(scope_policy)])
 
 
 @router.post("", status_code=201)

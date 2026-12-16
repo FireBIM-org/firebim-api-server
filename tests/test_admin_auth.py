@@ -1,278 +1,139 @@
-"""Admin determination (groups claim, userinfo fallback, ADMIN_EMAILS) and throttled user activity tracking."""
+"""Admin checks (admin group, admin scope, step-up acr), /users/me and throttled user activity tracking."""
 
-import time
 from datetime import UTC, datetime, timedelta
 
-import httpx
-import jwt
 import pytest
-from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy import select
 
 from app.auth import activity
 from app.auth import admin as admin_auth
-from app.auth import jwt as auth_jwt
-from app.auth.admin import get_verified_claims
-from app.auth.jwt import get_current_active_user
+from app.auth.principal import PrincipalKind
 from app.core.config import settings
 from app.main import app
-from app.models.models import User, UserActivity
-
-ISSUER = settings.AUTHENTIK_ISSUER_URL
+from app.models.models import UserActivity
+from tests.auth_helpers import admin_principal, as_principal, issue_token, make_principal, use_real_auth
 
 
 @pytest.fixture(autouse=True)
-def _reset_caches():
+def _reset_caches(monkeypatch):
     admin_auth.reset_admin_caches()
     activity.reset_activity_throttle()
+    monkeypatch.setattr(settings, "ADMIN_REQUIRED_ACR", "mfa")
     yield
     admin_auth.reset_admin_caches()
     activity.reset_activity_throttle()
 
 
-def _use_claims(claims: dict) -> None:
-    app.dependency_overrides[get_verified_claims] = lambda: claims
+# --- the three admin checks ------------------------------------------------------------------------------------------
 
 
-class _Userinfo:
-    """MockTransport for Authentik discovery + userinfo; counts userinfo calls."""
-
-    def __init__(self, userinfo: dict | None, *, status_code: int = 200) -> None:
-        self.userinfo = userinfo
-        self.status_code = status_code
-        self.calls: list[httpx.Request] = []
-
-    def handler(self, request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/.well-known/openid-configuration"):
-            # Authentik answers with the public host; the API must keep calling the configured origin.
-            return httpx.Response(
-                200, json={"userinfo_endpoint": "https://auth.public.example/application/o/userinfo/"}
-            )
-        self.calls.append(request)
-        return httpx.Response(self.status_code, json=self.userinfo or {})
-
-    def install(self, monkeypatch) -> None:
-        transport = httpx.MockTransport(self.handler)
-        monkeypatch.setattr(admin_auth, "_http_client", lambda: httpx.AsyncClient(transport=transport))
+def test_admin_session_passes(client, test_user):
+    as_principal(app, admin_principal(test_user))
+    assert client.get("/admin/overview").status_code == 200
+    me = client.get("/users/me").json()
+    assert me["is_admin"] is True
+    assert me["admin_session"] is True
+    assert me["scopes"] == sorted([settings.OIDC_ADMIN_SCOPE, "models:read"])
 
 
-# --- admin determination via the API ---------------------------------------------------------------------------------
+def test_non_member_is_forbidden_even_with_the_scope(client, test_user):
+    as_principal(app, admin_principal(test_user, groups={"staff"}))
+    response = client.get("/admin/overview")
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Admin privileges required", "code": "FORBIDDEN"}
+    me = client.get("/users/me").json()
+    assert (me["is_admin"], me["admin_session"]) == (False, False)
 
 
-def test_users_me_reports_admin_from_groups_claim(client):
-    _use_claims({"sub": "test-sub", "groups": ["staff", settings.ADMIN_GROUP]})
-    response = client.get("/users/me")
-    assert response.status_code == 200
-    assert response.json()["is_admin"] is True
+def test_admin_without_the_admin_scope_must_sign_in_again(client, test_user):
+    as_principal(app, admin_principal(test_user, scopes={"models:read"}))
+    response = client.get("/admin/overview")
+    assert response.status_code == 403
+    assert response.json()["code"] == "ADMIN_SCOPE_REQUIRED"
+    assert 'error="insufficient_scope"' in response.headers["www-authenticate"]
+    me = client.get("/users/me").json()
+    assert (me["is_admin"], me["admin_session"]) == (True, False)
 
 
-def test_users_me_reports_non_admin(client):
-    _use_claims({"sub": "test-sub", "groups": ["staff"]})
-    response = client.get("/users/me")
-    assert response.status_code == 200
-    assert response.json()["is_admin"] is False
+@pytest.mark.parametrize("acr", ["1", "pwd", None])
+def test_admin_without_step_up_is_asked_for_it(client, test_user, acr):
+    as_principal(app, admin_principal(test_user, acr=acr))
+    response = client.get("/admin/overview")
+    assert response.status_code == 403
+    assert response.json()["code"] == "STEP_UP_REQUIRED"
+    assert 'acr_values="mfa"' in response.headers["www-authenticate"]
+    assert client.get("/users/me").json()["admin_session"] is False
 
 
-def test_non_admin_gets_403(client):
-    _use_claims({"sub": "test-sub", "groups": []})
+def test_admin_challenges_name_the_scheme_the_token_came_with(client, test_user):
+    as_principal(app, admin_principal(test_user, scopes={"models:read"}, token_scheme="DPoP"))
+    assert client.get("/admin/overview").headers["www-authenticate"].startswith('DPoP error="insufficient_scope"')
+    as_principal(app, admin_principal(test_user, acr="pwd", token_scheme="DPoP"))
+    challenge = client.get("/admin/overview").headers["www-authenticate"]
+    assert challenge.startswith('DPoP error="insufficient_user_authentication"')
+
+
+def test_acr_check_is_off_when_not_configured(client, test_user, monkeypatch):
+    monkeypatch.setattr(settings, "ADMIN_REQUIRED_ACR", "")
+    as_principal(app, admin_principal(test_user, acr="1"))
+    assert client.get("/admin/overview").status_code == 200
+
+
+def test_several_acceptable_acr_values(client, test_user, monkeypatch):
+    monkeypatch.setattr(settings, "ADMIN_REQUIRED_ACR", "mfa, hardware-key")
+    as_principal(app, admin_principal(test_user, acr="hardware-key"))
+    assert client.get("/admin/overview").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "kind", [PrincipalKind.PERSONAL_SERVICE_ACCOUNT, PrincipalKind.ORGANIZATION_SERVICE_ACCOUNT], ids=str
+)
+def test_service_accounts_are_never_admins(client, test_user, kind):
+    as_principal(app, admin_principal(test_user, kind=kind))
     response = client.get("/admin/overview")
     assert response.status_code == 403
     assert response.json()["code"] == "FORBIDDEN"
+    assert client.get("/users/me").json()["is_admin"] is False
 
 
 def test_admin_routes_require_authentication(client):
+    from app.auth.jwt import get_current_active_user
+
     app.dependency_overrides.pop(get_current_active_user, None)
-    assert client.get("/admin/overview").status_code == 401
+    response = client.get("/admin/overview")
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"].startswith("Bearer")
 
 
-def test_userinfo_fallback_when_token_has_no_groups_claim(client, monkeypatch):
-    monkeypatch.setattr(settings, "AUTHENTIK_INTERNAL_URL", "http://authentik-server:9000/application/o/firebim/")
-    userinfo = _Userinfo({"sub": "test-sub", "groups": [settings.ADMIN_GROUP]})
-    userinfo.install(monkeypatch)
-    _use_claims({"sub": "test-sub", "exp": int(time.time()) + 600})
-    headers = {"Authorization": "Bearer opaque-token"}
-
-    assert client.get("/admin/overview", headers=headers).status_code == 200
-    assert client.get("/users/me", headers=headers).json()["is_admin"] is True
-
-    # One userinfo call, cached per token, against the internal origin with the caller's token.
-    assert len(userinfo.calls) == 1
-    assert str(userinfo.calls[0].url) == "http://authentik-server:9000/application/o/userinfo/"
-    assert userinfo.calls[0].headers["authorization"] == "Bearer opaque-token"
-
-
-def test_userinfo_fallback_failure_denies_admin(client, monkeypatch):
-    userinfo = _Userinfo(None, status_code=401)
-    userinfo.install(monkeypatch)
-    _use_claims({"sub": "test-sub", "exp": int(time.time()) + 600})
-    headers = {"Authorization": "Bearer rejected-token"}
-
-    assert client.get("/admin/overview", headers=headers).status_code == 403
-    assert client.get("/admin/overview", headers=headers).status_code == 403
-    assert len(userinfo.calls) == 1  # failures are cached briefly too
-
-
-def test_userinfo_not_called_when_groups_claim_present(client, monkeypatch):
-    userinfo = _Userinfo({"groups": [settings.ADMIN_GROUP]})
-    userinfo.install(monkeypatch)
-    _use_claims({"sub": "test-sub", "groups": []})
-    assert client.get("/admin/overview", headers={"Authorization": "Bearer t"}).status_code == 403
-    assert userinfo.calls == []
-
-
-def test_admin_via_admin_emails(client, monkeypatch):
-    monkeypatch.setattr(settings, "ADMIN_EMAILS", "someone@else.org, Test@Example.org")
-    _use_claims({"sub": "test-sub", "groups": [], "email": "test@example.ORG", "email_verified": True})
-    assert client.get("/admin/overview").status_code == 200
-
-
-def test_admin_emails_ignored_when_address_is_shared(client, session, monkeypatch):
-    monkeypatch.setattr(settings, "ADMIN_EMAILS", "test@example.org")
-    session.add(User(authentik_sub="squatter", username="squatter", email="TEST@example.org"))
-    session.commit()
-    _use_claims({"sub": "test-sub", "groups": [], "email": "test@example.org", "email_verified": True})
-    assert client.get("/admin/overview").status_code == 403
-
-
-def test_admin_emails_requires_the_address_to_be_the_callers_own(client, session, monkeypatch):
-    # No groups/email in the token, so userinfo is asked; it reports an address the caller's row was never synced to.
-    monkeypatch.setattr(settings, "ADMIN_EMAILS", "boss@example.org")
-    session.add(User(authentik_sub="boss", username="boss", email="boss@example.org"))
-    session.commit()
-    _Userinfo({"sub": "test-sub", "groups": [], "email": "boss@example.org", "email_verified": True}).install(
-        monkeypatch
-    )
-    _use_claims({"sub": "test-sub", "exp": int(time.time()) + 600})
-    assert client.get("/admin/overview", headers={"Authorization": "Bearer t"}).status_code == 403
-
-
-def test_admin_emails_via_userinfo_email_matching_the_caller(client, monkeypatch):
-    monkeypatch.setattr(settings, "ADMIN_EMAILS", "test@example.org")
-    _Userinfo({"sub": "test-sub", "groups": [], "email": "Test@Example.org", "email_verified": True}).install(
-        monkeypatch
-    )
-    _use_claims({"sub": "test-sub", "exp": int(time.time()) + 600})
-    assert client.get("/admin/overview", headers={"Authorization": "Bearer t"}).status_code == 200
-
-
-def test_unverified_admin_email_is_not_admin_even_when_unique(client, monkeypatch):
-    """Authentik does not verify emails: anyone could register a listed address before its owner first signs in."""
-    monkeypatch.setattr(settings, "ADMIN_EMAILS", "test@example.org")
-    for claims in (
-        {"sub": "test-sub", "groups": [], "email": "test@example.org"},
-        {"sub": "test-sub", "groups": [], "email": "test@example.org", "email_verified": False},
-        {"sub": "test-sub", "groups": [], "email": "test@example.org", "email_verified": "true"},
-    ):
-        admin_auth.reset_admin_caches()
-        _use_claims(claims)
-        assert client.get("/admin/overview").status_code == 403
-
-
-def test_unverified_userinfo_email_is_not_admin(client, monkeypatch):
-    monkeypatch.setattr(settings, "ADMIN_EMAILS", "test@example.org")
-    _Userinfo({"sub": "test-sub", "groups": [], "email": "test@example.org", "email_verified": False}).install(
-        monkeypatch
-    )
-    _use_claims({"sub": "test-sub", "exp": int(time.time()) + 600})
-    assert client.get("/admin/overview", headers={"Authorization": "Bearer t"}).status_code == 403
-
-
-def test_admin_via_admin_subjects(client, test_user, monkeypatch):
-    monkeypatch.setattr(settings, "ADMIN_SUBJECTS", f"someone-else, {test_user.authentik_sub}")
-    _use_claims({"sub": test_user.authentik_sub, "groups": []})
-    assert client.get("/admin/overview").status_code == 200
-    monkeypatch.setattr(settings, "ADMIN_SUBJECTS", "someone-else")
-    admin_auth.reset_admin_caches()
-    assert client.get("/admin/overview").status_code == 403
-
-
-def test_email_not_in_admin_emails_is_not_admin(client, monkeypatch):
-    monkeypatch.setattr(settings, "ADMIN_EMAILS", "boss@example.org")
-    _use_claims({"sub": "test-sub", "groups": [], "email": "test@example.org"})
-    assert client.get("/admin/overview").status_code == 403
-
-
-# --- unit level ------------------------------------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_resolve_is_admin_remembers_status(test_user):
+def test_resolve_is_admin_remembers_status(test_user):
     assert admin_auth.known_admin_status(test_user.id) is None
-    assert await admin_auth.resolve_is_admin(test_user, {"groups": [settings.ADMIN_GROUP]}, None) is True
+    assert admin_auth.resolve_is_admin(admin_principal(test_user)) is True
     assert admin_auth.known_admin_status(test_user.id) is True
-    assert await admin_auth.resolve_is_admin(test_user, {"groups": "other"}, None) is False
+    assert admin_auth.resolve_is_admin(make_principal(test_user, groups={"other"})) is False
     assert admin_auth.known_admin_status(test_user.id) is False
-
-
-@pytest.mark.asyncio
-async def test_userinfo_cache_respects_token_lifetime(monkeypatch):
-    calls = []
-
-    async def fake_fetch(token):
-        calls.append(token)
-        return {"groups": []}
-
-    monkeypatch.setattr(admin_auth, "fetch_userinfo", fake_fetch)
-    expired = {"exp": int(time.time()) - 1}
-    await admin_auth.userinfo_claims("t1", expired)
-    await admin_auth.userinfo_claims("t1", expired)
-    assert calls == ["t1", "t1"]  # nothing cached past the token's expiry
-
-    live = {"exp": int(time.time()) + 3600}
-    await admin_auth.userinfo_claims("t2", live)
-    await admin_auth.userinfo_claims("t2", live)
-    assert calls == ["t1", "t1", "t2"]
-
-
-def test_ttl_lru_is_bounded_and_expires():
-    now = [0.0]
-    cache = admin_auth._TtlLru(max_entries=2, clock=lambda: now[0])
-    cache.put("a", 1, 10)
-    cache.put("b", 2, 10)
-    cache.put("c", 3, 10)
-    assert len(cache) == 2
-    assert cache.get("a") == (False, None)
-    now[0] = 11
-    assert cache.get("b") == (False, None)
 
 
 # --- end to end through get_current_user -----------------------------------------------------------------------------
 
 
-class _FakeJwks:
-    def __init__(self, public_key):
-        self._key = public_key
-
-    def get_signing_key_from_jwt(self, token):
-        return type("SigningKey", (), {"key": self._key})()
-
-
-@pytest.fixture
-def signed_token(monkeypatch):
-    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    monkeypatch.setattr(auth_jwt, "get_jwks_client", lambda: _FakeJwks(private_key.public_key()))
-
-    def make(**claims):
-        payload = {
-            "iss": ISSUER,
-            "sub": "test-sub",
-            "exp": int(time.time()) + 600,
-            "email": "test@example.org",
-            "preferred_username": "testuser",
-            **claims,
-        }
-        return jwt.encode(payload, private_key, algorithm="RS256")
-
-    return make
+def _admin_token(**claims):
+    values = {
+        "groups": [settings.ADMIN_GROUP],
+        "scope": f"openid profile {settings.OIDC_ADMIN_SCOPE} models:read",
+        "acr": "mfa",
+    }
+    values.update(claims)
+    return issue_token(**values)
 
 
-def test_real_token_groups_claim_grants_admin_and_records_activity(client, session, test_user, signed_token):
-    app.dependency_overrides.pop(get_current_active_user, None)
-    headers = {"Authorization": f"Bearer {signed_token(groups=[settings.ADMIN_GROUP])}"}
+def test_real_admin_token_passes_and_records_activity(client, session, test_user, monkeypatch):
+    use_real_auth(app, monkeypatch)
+    headers = {"Authorization": f"Bearer {_admin_token()}"}
 
     me = client.get("/users/me", headers=headers)
     assert me.status_code == 200
     assert me.json()["is_admin"] is True
+    assert me.json()["admin_session"] is True
     assert client.get("/admin/overview", headers=headers).status_code == 200
 
     session.expire_all()
@@ -280,11 +141,27 @@ def test_real_token_groups_claim_grants_admin_and_records_activity(client, sessi
     assert len(seen) == 1
 
 
-def test_real_token_without_admin_group_is_forbidden(client, signed_token):
-    app.dependency_overrides.pop(get_current_active_user, None)
-    headers = {"Authorization": f"Bearer {signed_token(groups=['users'])}"}
-    assert client.get("/users/me", headers=headers).json()["is_admin"] is False
-    assert client.get("/admin/overview", headers=headers).status_code == 403
+def test_real_token_with_full_group_paths(client, monkeypatch):
+    use_real_auth(app, monkeypatch)
+    headers = {"Authorization": f"Bearer {_admin_token(groups=[f'/{settings.ADMIN_GROUP}'])}"}
+    assert client.get("/admin/overview", headers=headers).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("claims", "code"),
+    [
+        ({"groups": ["users"]}, "FORBIDDEN"),
+        ({"groups": None}, "FORBIDDEN"),
+        ({"scope": "openid models:read"}, "ADMIN_SCOPE_REQUIRED"),
+        ({"acr": "1"}, "STEP_UP_REQUIRED"),
+    ],
+    ids=["other-group", "no-groups-claim", "no-admin-scope", "no-step-up"],
+)
+def test_real_tokens_that_fail_an_admin_check(client, monkeypatch, claims, code):
+    use_real_auth(app, monkeypatch)
+    response = client.get("/admin/overview", headers={"Authorization": f"Bearer {_admin_token(**claims)}"})
+    assert response.status_code == 403
+    assert response.json()["code"] == code
 
 
 # --- activity tracking -----------------------------------------------------------------------------------------------

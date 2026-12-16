@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import ontologies as ontologies_api
+from app.auth.jwt import get_current_active_user
 from app.core.url_guard import FetchLimitError, UnsafeUrlError, check_url, fetch_public_url, resolve_and_check
 from app.ontologies import registry_sync
 from app.schemas.ontologies import OntologySyncRequest
@@ -288,7 +289,7 @@ def _sync_client(monkeypatch) -> TestClient:
     monkeypatch.setattr(ontologies_api, "celery_app", type("C", (), {"send_task": lambda *a, **k: queued.append(a)}))
     app = FastAPI()
     app.include_router(ontologies_api.router)
-    app.dependency_overrides[ontologies_api.get_current_active_user] = lambda: type("U", (), {"id": "user-1"})()
+    app.dependency_overrides[get_current_active_user] = lambda: type("U", (), {"id": "user-1"})()
     client = TestClient(app)
     client.queued = queued  # type: ignore[attr-defined]
     return client

@@ -6,6 +6,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
 from app.auth.jwt import get_current_active_user
+from app.auth.scopes import RULES_READ, RULES_WRITE, ScopePolicy
 from app.graphs_and_checks.publisher import fetch_rule_ttl
 from app.rules.composer import (
     check_ruleset_completeness,
@@ -85,7 +86,33 @@ from app.storage.quota import StorageWriteRefused
 logger = logging.getLogger(__name__)
 # Every endpoint requires an authenticated user, except the probe on `public_router` (included before `router`
 # so `/rules/health` is not captured by `/rules/{rule_id}`).
-router = APIRouter(prefix="/rules", tags=["rules"], dependencies=[Depends(get_current_active_user)])
+# rules:read for GET and for the POST routes that only compute on the submitted rule or read stored ones; rules:write
+# for publishing and deleting rules and rule elements.
+scope_policy = ScopePolicy(
+    RULES_READ,
+    RULES_WRITE,
+    read_only=[
+        ("POST", f"/rules{path}")
+        for path in (
+            "/validate",
+            "/compile",
+            "/decompile",
+            "/fetch",
+            "/assemble",
+            "/assemble/compile",
+            "/rule-elements/derive",
+            "/rule-elements/fetch",
+            "/connect",
+            "/disconnect",
+            "/check-completeness",
+            "/force-end",
+            "/terms/aggregate",
+        )
+    ],
+)
+router = APIRouter(
+    prefix="/rules", tags=["rules"], dependencies=[Depends(get_current_active_user), Depends(scope_policy)]
+)
 public_router = APIRouter(prefix="/rules", tags=["rules"])
 
 

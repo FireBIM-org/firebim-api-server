@@ -99,7 +99,8 @@ class AdminSystemChecks(BaseModel):
     database: str
     s3: str
     celery: str
-    authentik: str
+    # The authorization server's OIDC discovery endpoint
+    auth_server: str
 
 
 class AdminSystemLimits(BaseModel):

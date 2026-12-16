@@ -50,7 +50,7 @@ def test_health_is_bounded_when_every_dependency_hangs(bounded_checks, monkeypat
     monkeypatch.setattr(health, "_check_db_sync", hang)
     mock_s3.head_bucket.side_effect = hang
     mock_celery.control.ping.side_effect = hang
-    monkeypatch.setattr(health, "_fetch_authentik_discovery", hang_async)
+    monkeypatch.setattr(health, "_fetch_auth_server_discovery", hang_async)
 
     async def timed_checks():
         started = time.monotonic()
@@ -65,7 +65,7 @@ def test_health_is_bounded_when_every_dependency_hangs(bounded_checks, monkeypat
         ("database", "error", False),
         ("s3", "error", False),
         ("celery", "error", False),
-        ("authentik", "error", False),
+        ("auth_server", "error", False),
     ]
     # Concurrent and individually bounded: about one timeout in total, not four.
     assert elapsed < 2 * health.CHECK_TIMEOUT_SECONDS
@@ -76,7 +76,7 @@ def test_health_reports_healthy_dependencies_with_timeouts_enabled(bounded_check
         return None
 
     monkeypatch.setattr(health, "_check_db_sync", lambda: None)
-    monkeypatch.setattr(health, "_fetch_authentik_discovery", discovery_ok)
+    monkeypatch.setattr(health, "_fetch_auth_server_discovery", discovery_ok)
     mock_celery.control.ping.return_value = [{"celery@worker-1": {"ok": "pong"}}]
 
     results = asyncio.run(health.dependency_checks())

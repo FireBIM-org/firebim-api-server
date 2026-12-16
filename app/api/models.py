@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlmodel import Session, select
 
 from app.auth.jwt import get_current_active_user
+from app.auth.scopes import MODELS_READ, MODELS_WRITE, ScopePolicy
 from app.core.s3 import BUCKET_NAME, s3_client
 from app.core.uploads import (
     display_filename,
@@ -21,7 +22,9 @@ from app.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/ifc-models", tags=["ifc-models"])
+# models:read for GET, models:write for uploads, data payloads and deletes.
+scope_policy = ScopePolicy(MODELS_READ, MODELS_WRITE)
+router = APIRouter(prefix="/ifc-models", tags=["ifc-models"], dependencies=[Depends(scope_policy)])
 
 
 @router.post("", status_code=201)

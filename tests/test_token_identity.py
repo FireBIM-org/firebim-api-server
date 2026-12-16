@@ -1,4 +1,4 @@
-"""Bearer token verification used by the rate limiter (app/auth/token_identity.py)."""
+"""Access token verification used by the rate limiter (app/auth/token_identity.py)."""
 
 import json
 import time
@@ -9,7 +9,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from jwt import PyJWK, PyJWKClient
 from jwt.algorithms import RSAAlgorithm
 
-from app.auth import token_identity
+from app.auth import oidc, token_identity
 from app.core.config import settings
 
 PRIVATE_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -35,19 +35,24 @@ class FakeJwksClient:
         return self.keys
 
 
-def _token(*, key=PRIVATE_KEY, kid="k1", **claims) -> str:
+def _token(*, key=PRIVATE_KEY, kid="k1", algorithm="RS256", **claims) -> str:
     payload = {
         "sub": "user-1",
-        "iss": settings.AUTHENTIK_ISSUER_URL,
+        "iss": settings.OIDC_ISSUER_URL,
+        "aud": settings.OIDC_AUDIENCE,
+        "iat": int(time.time()),
         "exp": int(time.time()) + 300,
         **claims,
     }
-    return jwt.encode(payload, key, algorithm="RS256", headers={"kid": kid})
+    payload = {name: value for name, value in payload.items() if value is not None}
+    return jwt.encode(payload, key, algorithm=algorithm, headers={"kid": kid})
 
 
 @pytest.fixture(autouse=True)
 def _reset_cooldown(monkeypatch):
     monkeypatch.setattr(token_identity, "_jwks_unavailable_until", 0.0)
+    monkeypatch.setattr(oidc, "_jwks_client", None)
+    monkeypatch.setattr(oidc, "_discovery", None)
 
 
 def test_valid_token_returns_its_subject():
@@ -63,8 +68,25 @@ def test_valid_token_returns_its_subject():
         _token(exp=int(time.time()) - 10),
         _token(iss="https://evil.example.org/"),
         _token(sub=None),
+        _token(aud="another-api"),
+        _token(aud=None),
+        _token(iat=None),
+        _token(typ="ID"),
+        _token(key="a-shared-secret-long-enough-for-hmac-sha256", algorithm="HS256"),
     ],
-    ids=["garbage", "wrong-key", "unknown-kid", "expired", "foreign-issuer", "no-sub"],
+    ids=[
+        "garbage",
+        "wrong-key",
+        "unknown-kid",
+        "expired",
+        "foreign-issuer",
+        "no-sub",
+        "wrong-audience",
+        "no-audience",
+        "no-iat",
+        "id-token",
+        "symmetric-alg",
+    ],
 )
 def test_invalid_tokens_have_no_subject(token):
     assert token_identity.verify_subject_sync(token, jwks_client=FakeJwksClient()) is None
@@ -85,7 +107,7 @@ def test_jwks_failure_skips_verification_for_a_cooldown():
 
 def _cached_client(monkeypatch, *, error: Exception) -> tuple[PyJWKClient, list[int]]:
     """A real PyJWKClient (with its JWK set cache) whose fetches raise ``error``."""
-    client = PyJWKClient("http://authentik.invalid/jwks/")
+    client = PyJWKClient("http://auth.invalid/realms/firebim/protocol/openid-connect/certs")
     fetches: list[int] = []
 
     def fetch_data():
@@ -136,3 +158,21 @@ async def test_async_verifier_rejects_garbage_without_a_thread(monkeypatch):
 async def test_async_verifier_returns_the_subject(monkeypatch):
     monkeypatch.setattr(token_identity, "get_jwks_client", lambda: FakeJwksClient())
     assert await token_identity.verify_token_subject(_token()) == "user-1"
+
+
+def test_audience_may_be_one_of_several():
+    token = _token(aud=["account", settings.OIDC_AUDIENCE])
+    assert token_identity.verify_subject_sync(token, jwks_client=FakeJwksClient()) == "user-1"
+
+
+def test_failed_discovery_starts_the_cooldown(monkeypatch):
+    calls = []
+
+    def failing_discovery():
+        calls.append(1)
+        raise jwt.PyJWKClientConnectionError("discovery down")
+
+    monkeypatch.setattr(token_identity, "get_jwks_client", failing_discovery)
+    assert token_identity.verify_subject_sync(_token()) is None
+    assert token_identity.verify_subject_sync(_token()) is None
+    assert calls == [1]  # the second request is limited by IP without trying discovery again

@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.auth.jwt import get_current_active_user
+from app.auth.scopes import RULES_READ, RULES_WRITE, ScopePolicy
 from app.models.models import User
 from app.rulebuilder.layout import build_workspace_from_rule
 from app.rules.decompiler import decompile_ruleset_ttl
@@ -40,7 +41,9 @@ from app.storage.rulebuilder_workspace_repository import (
 )
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/rulebuilder", tags=["rulebuilder"])
+# Rule builder workspaces are covered by the rules scopes; every POST, PUT and DELETE stores something.
+scope_policy = ScopePolicy(RULES_READ, RULES_WRITE)
+router = APIRouter(prefix="/rulebuilder", tags=["rulebuilder"], dependencies=[Depends(scope_policy)])
 
 repo = RuleBuilderWorkspaceRepository()
 

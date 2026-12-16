@@ -6,7 +6,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from app.core.config import settings
+from app.auth.oidc import internal_base_url
 from app.core.s3 import BUCKET_NAME, s3_client
 from app.models.database import engine
 from app.workers.celery_app import celery_app
@@ -66,27 +66,29 @@ async def _celery_check() -> tuple[str, str, bool]:
         return "celery", "error", False
 
 
-async def _fetch_authentik_discovery() -> None:
-    issuer = (settings.AUTHENTIK_INTERNAL_URL or settings.AUTHENTIK_ISSUER_URL).rstrip("/")
+async def _fetch_auth_server_discovery() -> None:
+    # The authorization server's discovery document, from the internal URL the API fetches its keys from.
     async with httpx.AsyncClient() as client:
-        resp = await client.get(f"{issuer}/.well-known/openid-configuration", timeout=CHECK_TIMEOUT_SECONDS)
+        resp = await client.get(
+            f"{internal_base_url()}/.well-known/openid-configuration", timeout=CHECK_TIMEOUT_SECONDS
+        )
         resp.raise_for_status()
 
 
-async def _authentik_check() -> tuple[str, str, bool]:
+async def _auth_server_check() -> tuple[str, str, bool]:
     try:
         # httpx applies its timeout per connect/read step; bound the whole request.
-        await asyncio.wait_for(_fetch_authentik_discovery(), timeout=CHECK_TIMEOUT_SECONDS)
-        return "authentik", "ok", True
+        await asyncio.wait_for(_fetch_auth_server_discovery(), timeout=CHECK_TIMEOUT_SECONDS)
+        return "auth_server", "ok", True
     except Exception as e:
-        logger.error("Health check Authentik error: %r", e)
-        return "authentik", "error", False
+        logger.error("Health check authorization server error: %r", e)
+        return "auth_server", "error", False
 
 
 async def dependency_checks() -> list[tuple[str, str, bool]]:
-    """``(name, status, ok)`` for the database, S3, Celery and Authentik, run concurrently and each bounded by
-    ``CHECK_TIMEOUT_SECONDS`` (/health, /admin/system)."""
-    return list(await asyncio.gather(_db_check(), _s3_check(), _celery_check(), _authentik_check()))
+    """``(name, status, ok)`` for the database, S3, Celery and the authorization server, run concurrently and each
+    bounded by ``CHECK_TIMEOUT_SECONDS`` (/health, /admin/system)."""
+    return list(await asyncio.gather(_db_check(), _s3_check(), _celery_check(), _auth_server_check()))
 
 
 def _aggregate(results: list[tuple[str, str, bool]] | tuple[tuple[str, str, bool], ...]) -> JSONResponse:
@@ -111,8 +113,8 @@ async def livez() -> dict[str, str]:
 
 @router.get("/readyz", responses={503: {"description": "Service Unavailable"}})
 async def readyz() -> JSONResponse:
-    """Readiness: the database and object storage are reachable. Authentik and Celery are deliberately excluded,
-    so an outage there does not take the API out of rotation."""
+    """Readiness: the database and object storage are reachable. The authorization server and Celery are deliberately
+    excluded, so an outage there does not take the API out of rotation."""
     return _aggregate(await asyncio.gather(_db_check(), _s3_check()))
 
 

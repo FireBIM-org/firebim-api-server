@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlmodel import Session, select
 
 from app.auth.jwt import get_current_active_user
+from app.auth.scopes import RULES_READ, RULES_WRITE, ScopePolicy
 from app.checks.assertions import answered_graph_id, apply_assertions
 from app.checks.schema_service import extract_graph_schema_payload
 from app.core.config import settings
@@ -35,7 +36,12 @@ from app.storage.sampling_service import SamplingService
 logger = logging.getLogger(__name__)
 # Every endpoint requires an authenticated user, except the probe on `public_router` (included before `router`
 # so `/graphs/health` is not captured by `/graphs/{graph_id}`).
-router = APIRouter(prefix="/graphs", tags=["graphs"], dependencies=[Depends(get_current_active_user)])
+# Graphs are covered by the rules scopes (design: "rules, rule builder workspaces, graphs"). Extracting a schema only
+# reads; publishing, answering (publishes an answered copy) and deleting write.
+scope_policy = ScopePolicy(RULES_READ, RULES_WRITE, read_only=[("POST", "/graphs/extract-schema")])
+router = APIRouter(
+    prefix="/graphs", tags=["graphs"], dependencies=[Depends(get_current_active_user), Depends(scope_policy)]
+)
 public_router = APIRouter(prefix="/graphs", tags=["graphs"])
 
 repo = BuildingRepository()

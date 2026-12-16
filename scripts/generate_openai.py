@@ -26,7 +26,7 @@ def _bootstrap_schema_generation_env() -> None:
     _set_default_env("S3_REGION", "us-east-1")
     _set_default_env("CELERY_BROKER_URL", "amqp://firebim:firebim@rabbitmq:5672/firebim")
     _set_default_env("CELERY_RESULT_BACKEND", "rpc://")
-    _set_default_env("AUTHENTIK_ISSUER_URL", "http://localhost:9080/application/o/firebim/")
+    _set_default_env("OIDC_ISSUER_URL", "http://localhost:8080/realms/firebim")
 
 
 def main() -> int:
