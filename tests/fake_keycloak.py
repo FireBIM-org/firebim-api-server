@@ -253,6 +253,8 @@ class FakeKeycloak:
             consents = self.consents.setdefault(match.group(1), [])
             if method == "GET":
                 return httpx.Response(200, json=consents)
+            if not self.users.get(match.group(1), {}).get("access", {}).get("manage", True):
+                return httpx.Response(403, json={"error": "HTTP 403 Forbidden"})
             remaining = [consent for consent in consents if consent["clientId"] != match.group(2)]
             if len(remaining) == len(consents):
                 return httpx.Response(404, json={"error": "Consent nor offline token not found"})

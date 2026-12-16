@@ -6,6 +6,7 @@ from fastapi import FastAPI
 
 from app.api.admin import router as admin_router
 from app.api.admin_apps import router as admin_apps_router
+from app.api.authorized_apps import router as authorized_apps_router
 from app.api.build_info import router as build_info_router
 from app.api.checks import public_router as checks_public_router
 from app.api.checks import router as checks_router
@@ -123,6 +124,7 @@ app.include_router(admin_router)
 app.include_router(admin_apps_router)
 app.include_router(developer_router)
 app.include_router(demo_router)
+app.include_router(authorized_apps_router)
 
 origins = settings.all_cors_origins
 
