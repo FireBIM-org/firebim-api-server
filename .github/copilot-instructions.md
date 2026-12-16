@@ -13,7 +13,7 @@ FireBIM business logic is implemented in separate repositories and consumed here
 - **Database**: PostgreSQL
 - **Queue**: RabbitMQ 4.x
 - **Storage**: S3-compatible object storage
-- **Auth**: Authentik (OIDC/OAuth2)
+- **Auth**: Keycloak (OIDC/OAuth2; realm configuration in `keycloak/`)
 - **CI/CD**: GitHub Actions
 
 ## Conventions
@@ -75,7 +75,7 @@ docker run --rm -v ${PWD}:/app -w /app -e UV_PROJECT_ENVIRONMENT=/tmp/venv \
 ```
 
 ## Key patterns
-- JWT authentication via Authentik OIDC
+- JWT access tokens from Keycloak; routes check a resolved principal and its scopes (`app/auth/`)
 - OpenTelemetry tracing across backend and worker
 - S3-backed graph and document storage
 - Startup bootstrapping of ontology resources into local storage
