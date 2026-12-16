@@ -3,12 +3,13 @@ from contextlib import asynccontextmanager
 
 from botocore.exceptions import ClientError
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.admin import router as admin_router
+from app.api.admin_apps import router as admin_apps_router
 from app.api.build_info import router as build_info_router
 from app.api.checks import public_router as checks_public_router
 from app.api.checks import router as checks_router
+from app.api.developer import router as developer_router
 from app.api.graphs import public_router as graph_public_router
 from app.api.graphs import router as graph_router
 from app.api.health import router as health_router
@@ -23,6 +24,7 @@ from app.auth.router import router as auth_router
 from app.auth.token_identity import verify_token_subject
 from app.core.body_limit import BodySizeLimitMiddleware
 from app.core.config import settings
+from app.core.cors import RegisteredOriginsCORSMiddleware
 from app.core.errors import install_error_handlers
 from app.core.log_config import configure_logging
 from app.core.metrics import register_usage_gauges
@@ -117,6 +119,8 @@ app.include_router(checks_public_router)
 app.include_router(checks_router)
 app.include_router(health_router)
 app.include_router(admin_router)
+app.include_router(admin_apps_router)
+app.include_router(developer_router)
 
 origins = settings.all_cors_origins
 
@@ -151,13 +155,8 @@ app.add_middleware(
     trusted_proxy_cidrs=settings.trusted_proxy_cidrs,
     token_verifier=verify_token_subject,
 )
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# The configured origins plus the web origins of registered third-party apps (app/core/cors.py).
+app.add_middleware(RegisteredOriginsCORSMiddleware, static_origins=origins)
 
 
 app.add_middleware(RequestIdMiddleware)
