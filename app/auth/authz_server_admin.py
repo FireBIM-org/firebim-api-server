@@ -39,6 +39,7 @@ REQUEST_TIMEOUT = httpx.Timeout(10.0, connect=3.0)
 ADMIN_TOKEN_SCOPE = "kc-admin-api"
 # Refresh the admin token this long before it expires.
 TOKEN_EXPIRY_MARGIN_SECONDS = 30.0
+REQUIRED_ACTION_CONFIGURE_OTP = "CONFIGURE_TOTP"
 # Users fetched per request when listing the accounts at a domain.
 USER_PAGE_SIZE = 100
 # How long the realm's client scopes (names, ids, tiers) are cached.
@@ -509,6 +510,15 @@ class AuthServerAdmin:
 
     async def add_user_to_group(self, user_id: str, group_id: str) -> None:
         await self._request("PUT", f"/users/{quote(user_id, safe='')}/groups/{quote(group_id, safe='')}")
+
+    async def require_otp_setup(self, user_id: str) -> None:
+        """Have the user set up a one-time code at their next sign-in, unless they have one already."""
+        if any(credential.get("type") == "otp" for credential in await self.user_credentials(user_id)):
+            return
+        path = f"/users/{quote(user_id, safe='')}"
+        user = (await self._request("GET", path)).json()
+        actions = sorted({*(user.get("requiredActions") or []), REQUIRED_ACTION_CONFIGURE_OTP})
+        await self._request("PUT", path, json_body={**user, "requiredActions": actions})
 
 
 _admin: AuthServerAdmin | None = None

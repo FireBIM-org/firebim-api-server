@@ -268,6 +268,9 @@ class FakeKeycloak:
         if match and method == "GET":
             user = self.users.get(match.group(1))
             return httpx.Response(200, json=user) if user else httpx.Response(404)
+        if match and method == "PUT":
+            self.users[match.group(1)] = {**copy.deepcopy(body), "id": match.group(1)}
+            return httpx.Response(204)
         if path == "/groups" and method == "GET":
             return httpx.Response(200, json=[g for g in self.groups.values() if g["name"] == query.get("search")])
         return httpx.Response(501, json={"error": f"fake does not implement {method} {path}"})
