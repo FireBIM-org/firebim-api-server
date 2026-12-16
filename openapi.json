@@ -6017,7 +6017,7 @@
           "health"
         ],
         "summary": "Readyz",
-        "description": "Readiness: the database and object storage are reachable. Authentik and Celery are deliberately excluded,\nso an outage there does not take the API out of rotation.",
+        "description": "Readiness: the database and object storage are reachable. The authorization server and Celery are deliberately\nexcluded, so an outage there does not take the API out of rotation.",
         "operationId": "readyz_readyz_get",
         "responses": {
           "200": {
@@ -6405,6 +6405,1319 @@
           }
         ]
       }
+    },
+    "/admin/apps": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List Apps",
+        "description": "Every registered app, oldest first; ``status=pending`` is the review queue.",
+        "operationId": "list_apps_admin_apps_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "unapproved",
+                    "pending",
+                    "approved",
+                    "rejected",
+                    "suspended"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/App"
+                  },
+                  "title": "Response List Apps Admin Apps Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/apps/{app_id}/approve": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Approve App",
+        "description": "Approve the app with these approval-tier scopes (each must be one the app asks for).",
+        "operationId": "approve_app_admin_apps__app_id__approve_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppApproval"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/App"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/apps/{app_id}/reject": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Reject App",
+        "description": "Reject the pending review. An app approved before keeps its earlier approval, and the approval-tier scopes it\nasked for in this review are dropped from its request.",
+        "operationId": "reject_app_admin_apps__app_id__reject_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppRejection"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/App"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/apps/{app_id}/suspend": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Suspend App",
+        "description": "Disable the app's client; the API refuses its tokens at once.",
+        "operationId": "suspend_app_admin_apps__app_id__suspend_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SuspensionNote"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/App"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/apps/{app_id}/unsuspend": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Unsuspend App",
+        "operationId": "unsuspend_app_admin_apps__app_id__unsuspend_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/App"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/service-accounts/{sa_id}/suspend": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Suspend Service Account",
+        "description": "Disable the service account's client; the API refuses its tokens at once.",
+        "operationId": "suspend_service_account_admin_service_accounts__sa_id__suspend_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "sa_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Sa Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SuspensionNote"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": " Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccount"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/service-accounts/{sa_id}/unsuspend": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Unsuspend Service Account",
+        "operationId": "unsuspend_service_account_admin_service_accounts__sa_id__unsuspend_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "sa_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Sa Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccount"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/organizations/{org_id}/admins/{user_id}": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Grant Organization Admin",
+        "description": "Give a member of the organization (local user id) the API's organization admin role.",
+        "operationId": "grant_organization_admin_admin_organizations__org_id__admins__user_id__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Revoke Organization Admin",
+        "operationId": "revoke_organization_admin_admin_organizations__org_id__admins__user_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/organizations/{org_id}/onboarding": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Onboard Existing Users",
+        "description": "Move the existing accounts at the organization's domains to its identity provider (see the module notes).",
+        "operationId": "onboard_existing_users_admin_organizations__org_id__onboarding_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OnboardingRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/developer/scopes": {
+      "get": {
+        "tags": [
+          "developer"
+        ],
+        "summary": "List Scopes",
+        "description": "The API scopes apps and service accounts can ask for, with their tier. First-party scopes are listed so the\npage can explain them, but they cannot be assigned.",
+        "operationId": "list_scopes_developer_scopes_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Scope"
+                  },
+                  "type": "array",
+                  "title": "Response List Scopes Developer Scopes Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/developer/organizations": {
+      "get": {
+        "tags": [
+          "developer"
+        ],
+        "summary": "List Organizations",
+        "description": "The caller's organizations (membership in the authorization server) and whether they administer each.",
+        "operationId": "list_organizations_developer_organizations_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Organization"
+                  },
+                  "type": "array",
+                  "title": "Response List Organizations Developer Organizations Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/developer/apps": {
+      "get": {
+        "tags": [
+          "developer"
+        ],
+        "summary": "List Apps",
+        "description": "Apps owned by the caller or by organizations the caller administers.",
+        "operationId": "list_apps_developer_apps_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/App"
+                  },
+                  "type": "array",
+                  "title": "Response List Apps Developer Apps Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "developer"
+        ],
+        "summary": "Create App",
+        "description": "Register an app. It starts unapproved: open-tier scopes only, a user cap and an \"unverified\" consent screen.",
+        "operationId": "create_app_developer_apps_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppCreated"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/developer/apps/{app_id}": {
+      "get": {
+        "tags": [
+          "developer"
+        ],
+        "summary": "Get App",
+        "operationId": "get_app_developer_apps__app_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/App"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "developer"
+        ],
+        "summary": "Update App",
+        "description": "Change an app. Asking for approval-tier scopes beyond those approved sends an approved app back to review;\nuntil then it keeps the scopes it was approved for.",
+        "operationId": "update_app_developer_apps__app_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/App"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "developer"
+        ],
+        "summary": "Delete App",
+        "description": "Delete the app and its client; its tokens stop working.",
+        "operationId": "delete_app_developer_apps__app_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/developer/apps/{app_id}/secret": {
+      "post": {
+        "tags": [
+          "developer"
+        ],
+        "summary": "Rotate App Secret",
+        "description": "Issue a new client secret for a confidential app; the old one stops working at once. Shown once. The app keeps\nits approval and its users' consent.",
+        "operationId": "rotate_app_secret_developer_apps__app_id__secret_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientSecret"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/developer/apps/{app_id}/approval-request": {
+      "post": {
+        "tags": [
+          "developer"
+        ],
+        "summary": "Request Approval",
+        "description": "Ask for review. Each approval-tier scope the app asks for needs a one-sentence justification.",
+        "operationId": "request_approval_developer_apps__app_id__approval_request_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "app_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "App Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/App"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/developer/service-accounts": {
+      "get": {
+        "tags": [
+          "developer"
+        ],
+        "summary": "List Service Accounts",
+        "description": "Service accounts owned by the caller or by organizations the caller administers.",
+        "operationId": "list_service_accounts_developer_service_accounts_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ServiceAccount"
+                  },
+                  "type": "array",
+                  "title": "Response List Service Accounts Developer Service Accounts Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "developer"
+        ],
+        "summary": "Create Service Account",
+        "description": "Create a service account (client credentials). A personal one acts as its owner; an organization's one has\nonly the roles assigned to it and survives people leaving.",
+        "operationId": "create_service_account_developer_service_accounts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceAccountCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccountCreated"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/developer/service-accounts/{sa_id}": {
+      "get": {
+        "tags": [
+          "developer"
+        ],
+        "summary": "Get Service Account",
+        "operationId": "get_service_account_developer_service_accounts__sa_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "sa_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Sa Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccount"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "developer"
+        ],
+        "summary": "Delete Service Account",
+        "operationId": "delete_service_account_developer_service_accounts__sa_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "sa_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Sa Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/developer/service-accounts/{sa_id}/keys": {
+      "post": {
+        "tags": [
+          "developer"
+        ],
+        "summary": "Replace Service Account Keys",
+        "description": "Replace the public keys of a private_key_jwt service account (rotation: upload old and new, then new only).",
+        "operationId": "replace_service_account_keys_developer_service_accounts__sa_id__keys_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "sa_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Sa Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceAccountKeys"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceAccount"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/developer/service-accounts/{sa_id}/secret": {
+      "post": {
+        "tags": [
+          "developer"
+        ],
+        "summary": "Rotate Service Account Secret",
+        "description": "Issue a new client secret; the old one stops working at once. Shown once.",
+        "operationId": "rotate_service_account_secret_developer_service_accounts__sa_id__secret_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "sa_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Sa Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientSecret"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/demo/approved": {
+      "get": {
+        "tags": [
+          "demo"
+        ],
+        "summary": "Approved Demo",
+        "description": "Answers only tokens with the approval-tier scope demo:approved; others get 403 INSUFFICIENT_SCOPE.",
+        "operationId": "approved_demo_demo_approved_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovedDemo"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/users/me/authorized-apps": {
+      "get": {
+        "tags": [
+          "authentication"
+        ],
+        "summary": "List Authorized Apps",
+        "description": "Apps the user has approved, newest first.",
+        "operationId": "list_authorized_apps_users_me_authorized_apps_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AuthorizedApp"
+                  },
+                  "type": "array",
+                  "title": "Response List Authorized Apps Users Me Authorized Apps Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/users/me/authorized-apps/{client_id}": {
+      "delete": {
+        "tags": [
+          "authentication"
+        ],
+        "summary": "Withdraw Authorization",
+        "description": "Withdraw the user's approval of the app and revoke its offline tokens; 404 if the user never approved it, 403\nUSE_ACCOUNT_CONSOLE for an administrator, whose account the API may not change.",
+        "operationId": "withdraw_authorization_users_me_authorized_apps__client_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "client_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Client Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6684,9 +7997,9 @@
             "type": "string",
             "title": "Celery"
           },
-          "authentik": {
+          "auth_server": {
             "type": "string",
-            "title": "Authentik"
+            "title": "Auth Server"
           }
         },
         "type": "object",
@@ -6694,7 +8007,7 @@
           "database",
           "s3",
           "celery",
-          "authentik"
+          "auth_server"
         ],
         "title": "AdminSystemChecks"
       },
@@ -6999,6 +8312,932 @@
           "is_active"
         ],
         "title": "AdminUserUpdate"
+      },
+      "App": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "client_id": {
+            "type": "string",
+            "title": "Client Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "client_type": {
+            "type": "string",
+            "enum": [
+              "public",
+              "confidential"
+            ],
+            "title": "Client Type"
+          },
+          "redirect_uris": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Redirect Uris"
+          },
+          "web_origins": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Web Origins"
+          },
+          "post_logout_redirect_uris": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Post Logout Redirect Uris"
+          },
+          "device_flow": {
+            "type": "boolean",
+            "title": "Device Flow"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Scopes"
+          },
+          "approved_scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Approved Scopes"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "unapproved",
+              "pending",
+              "approved",
+              "rejected",
+              "suspended"
+            ],
+            "title": "Status"
+          },
+          "verified": {
+            "type": "boolean",
+            "title": "Verified"
+          },
+          "user_count": {
+            "type": "integer",
+            "title": "User Count"
+          },
+          "user_cap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Cap"
+          },
+          "owner_type": {
+            "type": "string",
+            "enum": [
+              "user",
+              "organization"
+            ],
+            "title": "Owner Type"
+          },
+          "owner_id": {
+            "type": "string",
+            "title": "Owner Id"
+          },
+          "homepage_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Homepage Url"
+          },
+          "privacy_policy_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Privacy Policy Url"
+          },
+          "logo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo Url"
+          },
+          "support_contact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Support Contact"
+          },
+          "security_contact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Security Contact"
+          },
+          "scope_justifications": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Scope Justifications",
+            "default": {}
+          },
+          "review_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Note"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "client_id",
+          "name",
+          "description",
+          "client_type",
+          "redirect_uris",
+          "web_origins",
+          "post_logout_redirect_uris",
+          "device_flow",
+          "scopes",
+          "approved_scopes",
+          "status",
+          "verified",
+          "user_count",
+          "user_cap",
+          "owner_type",
+          "owner_id",
+          "homepage_url",
+          "privacy_policy_url",
+          "logo_url",
+          "support_contact",
+          "review_note",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "App"
+      },
+      "AppApproval": {
+        "properties": {
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Scopes"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "title": "AppApproval"
+      },
+      "AppCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "client_type": {
+            "type": "string",
+            "enum": [
+              "public",
+              "confidential"
+            ],
+            "title": "Client Type"
+          },
+          "redirect_uris": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "title": "Redirect Uris"
+          },
+          "web_origins": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "title": "Web Origins"
+          },
+          "post_logout_redirect_uris": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "title": "Post Logout Redirect Uris"
+          },
+          "device_flow": {
+            "type": "boolean",
+            "title": "Device Flow",
+            "default": false
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Scopes"
+          },
+          "homepage_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Homepage Url"
+          },
+          "privacy_policy_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Privacy Policy Url"
+          },
+          "logo_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo Url"
+          },
+          "support_contact": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Support Contact"
+          },
+          "owner": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UserOwner"
+              },
+              {
+                "$ref": "#/components/schemas/OrganizationOwner"
+              }
+            ],
+            "title": "Owner",
+            "discriminator": {
+              "propertyName": "type",
+              "mapping": {
+                "organization": "#/components/schemas/OrganizationOwner",
+                "user": "#/components/schemas/UserOwner"
+              }
+            }
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "client_type"
+        ],
+        "title": "AppCreate"
+      },
+      "AppCreated": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "client_id": {
+            "type": "string",
+            "title": "Client Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "client_type": {
+            "type": "string",
+            "enum": [
+              "public",
+              "confidential"
+            ],
+            "title": "Client Type"
+          },
+          "redirect_uris": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Redirect Uris"
+          },
+          "web_origins": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Web Origins"
+          },
+          "post_logout_redirect_uris": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Post Logout Redirect Uris"
+          },
+          "device_flow": {
+            "type": "boolean",
+            "title": "Device Flow"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Scopes"
+          },
+          "approved_scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Approved Scopes"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "unapproved",
+              "pending",
+              "approved",
+              "rejected",
+              "suspended"
+            ],
+            "title": "Status"
+          },
+          "verified": {
+            "type": "boolean",
+            "title": "Verified"
+          },
+          "user_count": {
+            "type": "integer",
+            "title": "User Count"
+          },
+          "user_cap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Cap"
+          },
+          "owner_type": {
+            "type": "string",
+            "enum": [
+              "user",
+              "organization"
+            ],
+            "title": "Owner Type"
+          },
+          "owner_id": {
+            "type": "string",
+            "title": "Owner Id"
+          },
+          "homepage_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Homepage Url"
+          },
+          "privacy_policy_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Privacy Policy Url"
+          },
+          "logo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo Url"
+          },
+          "support_contact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Support Contact"
+          },
+          "security_contact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Security Contact"
+          },
+          "scope_justifications": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Scope Justifications",
+            "default": {}
+          },
+          "review_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Note"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "client_secret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Secret"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "client_id",
+          "name",
+          "description",
+          "client_type",
+          "redirect_uris",
+          "web_origins",
+          "post_logout_redirect_uris",
+          "device_flow",
+          "scopes",
+          "approved_scopes",
+          "status",
+          "verified",
+          "user_count",
+          "user_cap",
+          "owner_type",
+          "owner_id",
+          "homepage_url",
+          "privacy_policy_url",
+          "logo_url",
+          "support_contact",
+          "review_note",
+          "created_at",
+          "updated_at",
+          "client_secret"
+        ],
+        "title": "AppCreated"
+      },
+      "AppRejection": {
+        "properties": {
+          "note": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "note"
+        ],
+        "title": "AppRejection"
+      },
+      "AppUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "redirect_uris": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Redirect Uris"
+          },
+          "web_origins": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Web Origins"
+          },
+          "post_logout_redirect_uris": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Logout Redirect Uris"
+          },
+          "device_flow": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Flow"
+          },
+          "scopes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scopes"
+          },
+          "homepage_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Homepage Url"
+          },
+          "privacy_policy_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Privacy Policy Url"
+          },
+          "logo_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo Url"
+          },
+          "support_contact": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Support Contact"
+          }
+        },
+        "type": "object",
+        "title": "AppUpdate",
+        "description": "Fields to change; omitted fields stay as they are."
+      },
+      "ApprovalRequest": {
+        "properties": {
+          "scope_justifications": {
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 500,
+              "minLength": 1
+            },
+            "type": "object",
+            "title": "Scope Justifications"
+          },
+          "homepage_url": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Homepage Url"
+          },
+          "privacy_policy_url": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Privacy Policy Url"
+          },
+          "support_contact": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Support Contact"
+          },
+          "security_contact": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Security Contact"
+          },
+          "accepts_terms": {
+            "type": "boolean",
+            "const": true,
+            "title": "Accepts Terms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "homepage_url",
+          "privacy_policy_url",
+          "support_contact",
+          "security_contact",
+          "accepts_terms"
+        ],
+        "title": "ApprovalRequest"
+      },
+      "ApprovedDemo": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "client_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message",
+          "client_id"
+        ],
+        "title": "ApprovedDemo"
+      },
+      "AuthorizedApp": {
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "title": "Client Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "unverified": {
+            "type": "boolean",
+            "title": "Unverified"
+          },
+          "scopes": {
+            "items": {
+              "$ref": "#/components/schemas/GrantedScope"
+            },
+            "type": "array",
+            "title": "Scopes"
+          },
+          "granted_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Granted At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "client_id",
+          "name",
+          "unverified",
+          "scopes",
+          "granted_at"
+        ],
+        "title": "AuthorizedApp"
       },
       "BlindCheckRunOptions": {
         "properties": {
@@ -8502,6 +10741,19 @@
         ],
         "title": "CheckTargetTraceStep"
       },
+      "ClientSecret": {
+        "properties": {
+          "client_secret": {
+            "type": "string",
+            "title": "Client Secret"
+          }
+        },
+        "type": "object",
+        "required": [
+          "client_secret"
+        ],
+        "title": "ClientSecret"
+      },
       "CompatibilityMatch": {
         "properties": {
           "value": {
@@ -8543,6 +10795,24 @@
           "message"
         ],
         "title": "CompatibilityWarning"
+      },
+      "GrantedScope": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "description"
+        ],
+        "title": "GrantedScope"
       },
       "GraphAnswersRequest": {
         "properties": {
@@ -9245,6 +11515,26 @@
         },
         "type": "object",
         "title": "IfcSqlDataUpload"
+      },
+      "Jwks": {
+        "properties": {
+          "keys": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "minItems": 1,
+            "title": "Keys"
+          }
+        },
+        "type": "object",
+        "required": [
+          "keys"
+        ],
+        "title": "Jwks",
+        "description": "A JSON Web Key Set with the service account's public keys."
       },
       "LexiconAcceptedTarget": {
         "properties": {
@@ -13748,6 +16038,102 @@
         ],
         "title": "LexiconTargetAssertion"
       },
+      "OnboardedUser": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "changes": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "member_added",
+                "password_removed"
+              ]
+            },
+            "type": "array",
+            "title": "Changes"
+          },
+          "emailed": {
+            "type": "boolean",
+            "title": "Emailed"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "email",
+          "changes",
+          "emailed"
+        ],
+        "title": "OnboardedUser"
+      },
+      "OnboardingRequest": {
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run",
+            "default": true
+          }
+        },
+        "type": "object",
+        "title": "OnboardingRequest"
+      },
+      "OnboardingResult": {
+        "properties": {
+          "organization_id": {
+            "type": "string",
+            "title": "Organization Id"
+          },
+          "organization_name": {
+            "type": "string",
+            "title": "Organization Name"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run"
+          },
+          "domains": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Domains"
+          },
+          "users": {
+            "items": {
+              "$ref": "#/components/schemas/OnboardedUser"
+            },
+            "type": "array",
+            "title": "Users"
+          }
+        },
+        "type": "object",
+        "required": [
+          "organization_id",
+          "organization_name",
+          "dry_run",
+          "domains",
+          "users"
+        ],
+        "title": "OnboardingResult"
+      },
       "OntologyDeleteResponse": {
         "properties": {
           "success": {
@@ -15940,6 +18326,63 @@
           "publish_ready"
         ],
         "title": "OntologyVersionSummaryResponse"
+      },
+      "Organization": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "alias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          },
+          "is_org_admin": {
+            "type": "boolean",
+            "title": "Is Org Admin"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "alias",
+          "is_org_admin"
+        ],
+        "title": "Organization"
+      },
+      "OrganizationOwner": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "organization",
+            "title": "Type"
+          },
+          "organization_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Organization Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "type",
+          "organization_id"
+        ],
+        "title": "OrganizationOwner",
+        "description": "Owned by an organization of the authorization server; the caller must administer it."
       },
       "RuleAssembleCompileResponse": {
         "properties": {
@@ -18785,6 +21228,272 @@
         ],
         "title": "RuleValidateResponse"
       },
+      "Scope": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "tier": {
+            "type": "string",
+            "enum": [
+              "open",
+              "approval",
+              "first-party"
+            ],
+            "title": "Tier"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "tier"
+        ],
+        "title": "Scope"
+      },
+      "ServiceAccount": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "client_id": {
+            "type": "string",
+            "title": "Client Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "owner_type": {
+            "type": "string",
+            "enum": [
+              "user",
+              "organization"
+            ],
+            "title": "Owner Type"
+          },
+          "owner_id": {
+            "type": "string",
+            "title": "Owner Id"
+          },
+          "auth_method": {
+            "type": "string",
+            "enum": [
+              "client_secret",
+              "private_key_jwt"
+            ],
+            "title": "Auth Method"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Scopes"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "suspended"
+            ],
+            "title": "Status"
+          },
+          "key_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Key Ids"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "client_id",
+          "name",
+          "owner_type",
+          "owner_id",
+          "auth_method",
+          "scopes",
+          "status",
+          "key_ids",
+          "created_at"
+        ],
+        "title": "ServiceAccount"
+      },
+      "ServiceAccountCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "owner": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UserOwner"
+              },
+              {
+                "$ref": "#/components/schemas/OrganizationOwner"
+              }
+            ],
+            "title": "Owner",
+            "discriminator": {
+              "propertyName": "type",
+              "mapping": {
+                "organization": "#/components/schemas/OrganizationOwner",
+                "user": "#/components/schemas/UserOwner"
+              }
+            }
+          },
+          "auth_method": {
+            "type": "string",
+            "enum": [
+              "client_secret",
+              "private_key_jwt"
+            ],
+            "title": "Auth Method"
+          },
+          "jwks": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Jwks"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "title": "Scopes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "auth_method"
+        ],
+        "title": "ServiceAccountCreate"
+      },
+      "ServiceAccountCreated": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "client_id": {
+            "type": "string",
+            "title": "Client Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "owner_type": {
+            "type": "string",
+            "enum": [
+              "user",
+              "organization"
+            ],
+            "title": "Owner Type"
+          },
+          "owner_id": {
+            "type": "string",
+            "title": "Owner Id"
+          },
+          "auth_method": {
+            "type": "string",
+            "enum": [
+              "client_secret",
+              "private_key_jwt"
+            ],
+            "title": "Auth Method"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Scopes"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "suspended"
+            ],
+            "title": "Status"
+          },
+          "key_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Key Ids"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "client_secret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Secret"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "client_id",
+          "name",
+          "owner_type",
+          "owner_id",
+          "auth_method",
+          "scopes",
+          "status",
+          "key_ids",
+          "created_at",
+          "client_secret"
+        ],
+        "title": "ServiceAccountCreated"
+      },
+      "ServiceAccountKeys": {
+        "properties": {
+          "jwks": {
+            "$ref": "#/components/schemas/Jwks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "jwks"
+        ],
+        "title": "ServiceAccountKeys"
+      },
       "StoragePrefixUsage": {
         "properties": {
           "prefix": {
@@ -18868,6 +21577,24 @@
         "title": "StorageSummary",
         "description": "Bucket usage as tracked by the storage accounting tables (see app/storage/quota.py)."
       },
+      "SuspensionNote": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "title": "SuspensionNote"
+      },
       "User": {
         "properties": {
           "username": {
@@ -18876,7 +21603,6 @@
           },
           "email": {
             "type": "string",
-            "format": "email",
             "title": "Email"
           },
           "id": {
@@ -18890,6 +21616,17 @@
           "is_admin": {
             "type": "boolean",
             "title": "Is Admin"
+          },
+          "admin_session": {
+            "type": "boolean",
+            "title": "Admin Session"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Scopes"
           }
         },
         "type": "object",
@@ -18898,9 +21635,26 @@
           "email",
           "id",
           "is_active",
-          "is_admin"
+          "is_admin",
+          "admin_session",
+          "scopes"
         ],
         "title": "User"
+      },
+      "UserOwner": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "user",
+            "title": "Type"
+          }
+        },
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "title": "UserOwner",
+        "description": "Owned by the calling user."
       },
       "ValidationError": {
         "properties": {
@@ -18946,6 +21700,7 @@
     "securitySchemes": {
       "HTTPBearer": {
         "type": "http",
+        "description": "An access token from the FireBIM authorization server. Tokens bound with DPoP are sent as `Authorization: DPoP <token>` with a `DPoP` proof header instead.",
         "scheme": "bearer"
       }
     }
