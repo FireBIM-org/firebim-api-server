@@ -1,0 +1,64 @@
+# Additions for local development only (docker-compose and the local cluster), applied after realm.yaml:
+#
+#     provision.py realm.yaml local.yaml
+#
+# Never apply this file to staging or production.
+
+users:
+  - username: admin@firebim.test
+    email: admin@firebim.test
+    firstName: Ada
+    lastName: Admin
+    password: "${LOCAL_USER_PASSWORD}"
+    groups: [firebim-admins]
+    # Optional: a fixed TOTP secret (raw text) so scripts can compute the one-time code. Without it the admin sets up
+    # an authenticator app at the first sign-in (require_otp).
+    otp_secret: "${LOCAL_ADMIN_OTP_SECRET:-}"
+    require_otp: true
+  - username: dev@firebim.test
+    email: dev@firebim.test
+    firstName: Dana
+    lastName: Developer
+    password: "${LOCAL_USER_PASSWORD}"
+  # Registered with a password before Acme is onboarded: the case that company onboarding moves to the company login.
+  - username: bob@acme.test
+    email: bob@acme.test
+    firstName: Bob
+    lastName: Builder
+    password: "${LOCAL_USER_PASSWORD}"
+
+identity_providers:
+  # A mock company identity provider (the local cluster runs one); the browser uses MOCK_IDP_URL, Keycloak itself
+  # MOCK_IDP_INTERNAL_URL. Linked to organization acme below, so provisioning restricts it to acme.test.
+  - when: MOCK_IDP_URL
+    alias: acme-idp
+    displayName: Acme Corp
+    providerId: oidc
+    enabled: true
+    trustEmail: true
+    hideOnLogin: true
+    config:
+      issuer: "${MOCK_IDP_URL}"
+      authorizationUrl: "${MOCK_IDP_URL}/auth"
+      tokenUrl: "${MOCK_IDP_INTERNAL_URL:-${MOCK_IDP_URL}}/token"
+      userInfoUrl: "${MOCK_IDP_INTERNAL_URL:-${MOCK_IDP_URL}}/userinfo"
+      jwksUrl: "${MOCK_IDP_INTERNAL_URL:-${MOCK_IDP_URL}}/keys"
+      useJwksUrl: "true"
+      validateSignature: "true"
+      clientId: "${MOCK_IDP_CLIENT_ID:-keycloak}"
+      clientSecret: "${MOCK_IDP_CLIENT_SECRET}"
+      clientAuthMethod: client_secret_post
+      defaultScope: openid email profile
+      pkceEnabled: "true"
+      pkceMethod: S256
+      syncMode: IMPORT
+
+organizations:
+  - when: MOCK_IDP_URL
+    name: Acme Corp
+    alias: acme
+    description: Made-up company whose staff sign in through the mock identity provider
+    link_identity_providers:
+      - {alias: acme-idp, autoMembership: true, membershipType: MANAGED}
+    domains:
+      - {name: acme.test, verified: true, identityProviderAlias: acme-idp, autoRedirect: true}
