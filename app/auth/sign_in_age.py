@@ -1,17 +1,18 @@
-"""Company users of the official web app sign in at their company again at least every
-COMPANY_SIGN_IN_MAX_AGE_SECONDS.
+"""A user who signed in through a company's identity provider must have signed in there within
+COMPANY_SIGN_IN_MAX_AGE_SECONDS, whatever client the token was issued to.
 
-A user who signs in through a company's identity provider keeps a FireBIM session for as long as Keycloak's session
-lasts (30 days idle), even after the company has removed them. So the official clients' tokens carry the alias of the
-identity provider the session was signed in with (claim ``idp``, client scope ``sign-in-provider`` in
-keycloak/realm.yaml) next to ``auth_time``, and a token whose sign-in through a company's provider is older than the
-limit is refused with 401 and an RFC 9470 challenge (``insufficient_user_authentication`` with ``max_age``). The web
-app then signs in again with ``max_age`` and the user's address as ``login_hint``: that passes through the company's
-provider without a page while the user is still signed in there, and fails once the company has removed them.
+Such a user keeps Keycloak's session (30 days idle) and any offline tokens (up to 60 days) after the company has
+removed them. So every access token carries the alias of the identity provider the session was signed in with (claim
+``idp``, from Keycloak's built-in client scope ``basic``, set up by keycloak/provision.py) next to ``auth_time``, and a
+token whose sign-in through a company's provider is older than the limit is refused with 401 and an RFC 9470
+challenge (``insufficient_user_authentication`` with ``max_age``). The client then authorizes again with ``max_age``
+(the web app also with the user's address as ``login_hint``): that passes through the company's provider without a
+page while the user is still signed in there, and fails once the company has removed them. A refresh keeps
+``auth_time`` and does not help.
 
 Every provider not listed in SOCIAL_IDENTITY_PROVIDERS counts as a company's, so an unknown one gets the rule. A token
-with ``idp`` but no usable ``auth_time`` is refused too. Third-party clients, service accounts and password sign-ins
-are not affected.
+with ``idp`` but no usable ``auth_time`` is refused too. Service accounts (client credentials, no user session) and
+password or social sign-ins are not affected.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ REAUTH_REQUIRED = "REAUTH_REQUIRED"
 def sign_in_age_denial(claims: dict[str, Any], token_scheme: str, *, now: float | None = None) -> ApiError | None:
     """The refusal for verified token ``claims`` whose company sign-in is too old, or None."""
     limit = settings.COMPANY_SIGN_IN_MAX_AGE_SECONDS
-    if not limit or claims.get("azp") not in settings.official_client_ids:
+    if not limit:
         return None
     provider = claims.get("idp")
     if not provider or provider in settings.social_identity_providers:

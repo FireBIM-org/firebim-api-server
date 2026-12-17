@@ -100,8 +100,8 @@ class Settings(BaseSettings):
     # Comma-separated client ids of first-party clients: they need no registration in the app registry and have no
     # user cap.
     OFFICIAL_CLIENT_IDS: str = "firebim-web"
-    # A user of an official client who signed in through a company's identity provider must have signed in there
-    # within this many seconds, or gets 401 REAUTH_REQUIRED (app/auth/sign_in_age.py). 0 = no limit.
+    # A user who signed in through a company's identity provider must have signed in there within this many seconds,
+    # whatever the client, or gets 401 REAUTH_REQUIRED (app/auth/sign_in_age.py). 0 = no limit.
     COMPANY_SIGN_IN_MAX_AGE_SECONDS: int = Field(default=86400, ge=0)
     # Comma-separated aliases of the social sign-in providers (keycloak/realm.yaml); every other identity provider
     # counts as a company's.

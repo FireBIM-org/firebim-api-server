@@ -30,10 +30,10 @@ def _claims(**claims):
         _claims(auth_time=NOW - LIMIT),  # exactly at the limit
         _claims(idp=None),  # a password sign-in
         _claims(idp="google", auth_time=NOW - 10 * LIMIT),  # social sign-in
-        _claims(azp="third-party-app", auth_time=NOW - 10 * LIMIT),  # not an official client
-        {"azp": "firebim-web", "client_id": "firebim-web", "sub": "service-account"},  # no idp: client credentials
+        _claims(azp="third-party-app", auth_time=NOW - 60),
+        {"azp": "script", "client_id": "script", "sub": "service-account"},  # client credentials: no session, no idp
     ],
-    ids=["recent", "at-the-limit", "password", "social", "third-party", "service-account"],
+    ids=["recent", "at-the-limit", "password", "social", "third-party-recent", "service-account"],
 )
 def test_tokens_that_pass(claims):
     assert sign_in_age_denial(claims, "Bearer", now=NOW) is None
@@ -47,8 +47,9 @@ def test_tokens_that_pass(claims):
         _claims(auth_time="1800000000"),
         _claims(auth_time=True),
         _claims(idp="new-company-provider", auth_time=NOW - LIMIT - 1),  # an unknown alias counts as a company's
+        _claims(azp="third-party-app", auth_time=NOW - LIMIT - 1),  # every client, not only the official one
     ],
-    ids=["too-old", "no-auth-time", "auth-time-as-text", "auth-time-as-bool", "unknown-provider"],
+    ids=["too-old", "no-auth-time", "auth-time-as-text", "auth-time-as-bool", "unknown-provider", "third-party"],
 )
 def test_tokens_that_are_refused(claims):
     denial = sign_in_age_denial({k: v for k, v in claims.items() if v is not None}, "Bearer", now=NOW)

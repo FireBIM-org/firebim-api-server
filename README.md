@@ -224,10 +224,11 @@ and a client should retry rather than sign the user in again.
 
 #### Company sign-ins expire after a day
 
-A user who signs in through a company's identity provider keeps a Keycloak session of up to 30 days idle, which would
-outlast their removal at the company. In tokens of the official clients (`OFFICIAL_CLIENT_IDS`), the claim `idp`
-names the identity provider the session was signed in with (client scope `sign-in-provider`), and `auth_time` gives
-when. When `idp` is a company's provider (any alias not in `SOCIAL_IDENTITY_PROVIDERS`) and the sign-in is older than
+A user who signs in through a company's identity provider keeps a Keycloak session of up to 30 days idle, and an
+app's offline tokens up to 60 days, which would outlast their removal at the company. In every client's access
+tokens, the claim `idp` names the identity provider the session was signed in with, and `auth_time` gives when. Both
+come from Keycloak's built-in client scope `basic`, to which `keycloak/provision.py` adds the `idp` mapper, and which
+every client has: without it a user token has no `sub`, and the API refuses it. When `idp` is a company's provider (any alias not in `SOCIAL_IDENTITY_PROVIDERS`) and the sign-in is older than
 `COMPANY_SIGN_IN_MAX_AGE_SECONDS` (default 86400; 0 = off), every authenticated route answers 401 `REAUTH_REQUIRED`,
 before any other check (`app/auth/sign_in_age.py`). A token with `idp` but no usable `auth_time` gets the same answer.
 The answer follows RFC 9470:
@@ -237,8 +238,8 @@ WWW-Authenticate: DPoP error="insufficient_user_authentication", error_descripti
 {"detail": "...", "code": "REAUTH_REQUIRED", "max_age": 86400}
 ```
 
-A refresh does not help, because it keeps `auth_time`. The web app signs in again in a top-level page with
-`max_age=<max_age>` and `login_hint=<the user's address>` and without the admin scope. While the user is still signed
+A refresh does not help, because it keeps `auth_time`. The client authorizes again in a top-level page with
+`max_age=<max_age>` and `login_hint=<the user's address>`; the web app does so without the admin scope. While the user is still signed
 in at the company, that passes through the company's provider with no page and keeps the Keycloak session; the old
 refresh token then also yields tokens with the new `auth_time`. Once the company has removed the user, the sign-in
 fails there. Tested on 26.8.3:
@@ -246,10 +247,17 @@ fails there. Tested on 26.8.3:
 - with `prompt=none`, a request with `max_age` past the limit always answers `login_required`, with or without the
   Keycloak and company cookies;
 - a request for the admin scope with `max_age` asks for a password, which a company user does not have. Sign in again
-  first, then step up.
+  first, then step up;
+- without `login_hint`, a request with `max_age` shows the password page with the address filled in. A company user
+  gets through only with "Restart login" and the address typed again;
+- the device flow ignores `max_age`, `prompt` and `login_hint`, so a device sign-in keeps the browser session's
+  `auth_time`. After a fresh sign-in in the same browser, for example in the web app, a device sign-in is accepted
+  again;
+- an offline token takes the new `auth_time` while the online session it came from is alive, but a Keycloak restart
+  restores the one it was issued with. Plan on authorizing again for a new offline token.
 
-Third-party apps, service accounts and password sign-ins are not limited, and neither are a company user's
-third-party apps, including their offline tokens.
+Service accounts (client credentials) and password and social sign-ins are not limited. Every client's tokens show
+the alias of the company's provider in `idp`.
 
 `get_current_user` (`app/auth/jwt.py`) resolves a principal (`app/auth/principal.py`) and routes check it, never raw
 claims:
@@ -300,6 +308,14 @@ An administrator's account is out of the API's reach in Keycloak, so for them th
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_STARTTLS` | empty, `587`, empty, empty, empty, `true` | Mail to users whom company onboarding moved; no mail without `SMTP_HOST` and `SMTP_FROM` |
 
 ### Developer endpoints
+
+**For app developers: company sign-ins last a day.** When a user signed in through their company's sign-in, the API
+accepts their tokens for `COMPANY_SIGN_IN_MAX_AGE_SECONDS` (24 hours) after that sign-in, whatever the app. After
+that every call answers 401 `REAUTH_REQUIRED` with `WWW-Authenticate: Bearer error="insufficient_user_authentication",
+max_age="86400"` (or the `DPoP` scheme). Refreshing the token does not help, offline tokens included. Send the user
+through the authorization request again with `max_age` from the challenge and `login_hint` set to their address (the
+`email` claim). While they are still signed in at their company, this shows no page. Device-flow and other unattended
+apps cannot do that on their own: for automation, use a service account (client credentials), which is not limited.
 
 `/developer` (tag `developer`) is the API side of the developer page in the web app; it accepts only users signed in
 through an official client. The API creates and changes the clients in Keycloak through its Admin REST API, all calls

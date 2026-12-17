@@ -46,7 +46,7 @@ uv run keycloak/provision.py keycloak/realm.yaml
 ```
 
 `--check` instead changes nothing and only checks the company identity providers ("Company identity providers"
-below). `uv run` reads the script's own dependencies (httpx, PyYAML) from its header, so it needs no project
+below) and the `idp` mapper ("Sessions"). `uv run` reads the script's own dependencies (httpx, PyYAML) from its header, so it needs no project
 environment. docker-compose runs it as the one-shot service `keycloak-provision`, with `local.yaml` added.
 
 In a cluster, provisioning and the scheduled check run as Kubernetes Jobs from the API image, which carries
@@ -92,9 +92,10 @@ browser cookie. Tested on 26.8.3 in headless Chrome:
   ticked.
 - **Admin scope:** a remembered session does not change it: the one-time code is still asked on every request for it.
 
-The official web client also gets the client scope `sign-in-provider`, which puts the identity provider the session
-was signed in with into its access tokens as `idp`. The API uses it to limit the age of a company sign-in (README,
-"Company sign-ins expire after a day"). No other client has it.
+Provisioning adds a mapper to Keycloak's built-in client scope `basic`. It puts the identity provider the session was
+signed in with into every client's access tokens as `idp`, and `provision.py --check` fails without it. The API uses
+it to limit the age of a company sign-in (README, "Company sign-ins expire after a day"). Apps therefore see the alias
+of a company's provider. No consent line is added, and apps already approved are not asked again (tested).
 
 ## Admin scope and multi-factor authentication
 
