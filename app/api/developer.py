@@ -61,6 +61,7 @@ def app_response(app: OAuthApp, user_count: int) -> App:
         approved_scopes=list(app.approved_scopes or []),
         status=app.status,
         verified=app.verified,
+        review_version=app.review_version,
         user_count=user_count,
         user_cap=None if app.verified else settings.UNAPPROVED_APP_USER_CAP,
         owner_type=app.owner_type,
@@ -263,11 +264,14 @@ async def update_app(
     db: Session = Depends(get_db),
     admin: AuthServerAdmin = Depends(get_auth_server_admin),
 ) -> App:
-    """Change an app. Asking for approval-tier scopes beyond those approved sends an approved app back to review;
-    until then it keeps the scopes it was approved for."""
+    """Change an app. A change of where users are sent or what they are shown (name, logo, homepage, privacy policy,
+    redirect, post-logout or web origin URIs) makes a verified app unverified until it is reviewed again: the warning
+    and the user cap return and its approval-tier scopes stop. An approval-tier scope beyond those approved takes
+    effect only after an approval request and a review. Every change of a reviewed field changes review_version."""
     app = await _load_app(db, admin, principal, app_id)
     if app.status == registry.SUSPENDED:
         raise ApiError(409, "A suspended app cannot be changed", "APP_SUSPENDED")
+    before = registry.reviewed_values(app)
     changes = payload.model_dump(exclude_unset=True)
     if "name" in changes and changes["name"] is not None:
         app.name = registry.check_app_name(changes["name"], principal)
@@ -289,10 +293,7 @@ async def update_app(
     tiers = await registry.tiered_scopes(admin)
     if changes.get("scopes") is not None:
         app.scopes = registry.check_requested_scopes(changes["scopes"], tiers, allow_approval=True)
-        wanted_approval = {name for name in app.scopes if tiers[name].tier == registry.APPROVAL}
-        if wanted_approval - set(app.approved_scopes or []) and app.status == registry.APPROVED:
-            app.status = registry.PENDING
-            app.review_note = None
+    registry.note_changes(app, before)
     app.updated_at = registry.now()
     await registry.call(admin.update_client(app.server_client_id, registry.app_client_spec(app)))
     await registry.sync_app_scopes(admin, app, tiers)
@@ -341,19 +342,21 @@ async def request_approval(
     db: Session = Depends(get_db),
     admin: AuthServerAdmin = Depends(get_auth_server_admin),
 ) -> App:
-    """Ask for review. Each approval-tier scope the app asks for needs a one-sentence justification."""
+    """Ask for review. Each approval-tier scope the app asks for needs a one-sentence justification, unless one was
+    given in an earlier request. An approved app asks again for approval-tier scopes added since."""
     app = await _load_app(db, admin, principal, app_id)
     if app.status == registry.SUSPENDED:
         raise ApiError(409, "A suspended app cannot ask for approval", "APP_SUSPENDED")
-    if app.status == registry.APPROVED:
-        raise ApiError(409, "The app is approved; ask for more scopes to start a new review", "ALREADY_APPROVED")
     tiers = await registry.tiered_scopes(admin)
-    needing = sorted(
-        name
-        for name in app.scopes or []
-        if name in tiers and tiers[name].tier == registry.APPROVAL and name not in (app.approved_scopes or [])
-    )
-    missing = [name for name in needing if not (payload.scope_justifications.get(name) or "").strip()]
+    approval_scopes = [name for name in app.scopes or [] if name in tiers and tiers[name].tier == registry.APPROVAL]
+    approved = set(app.approved_scopes or []) if app.verified else set()
+    if app.status == registry.APPROVED and not set(approval_scopes) - approved:
+        raise ApiError(409, "The app is approved; ask for more scopes to start a new review", "ALREADY_APPROVED")
+    earlier = dict(app.scope_justifications or {})
+    needing = sorted(name for name in approval_scopes if name not in approved)
+    missing = [
+        name for name in needing if not (payload.scope_justifications.get(name) or "").strip() and not earlier.get(name)
+    ]
     if missing:
         raise ApiError(422, f"Justify each scope that needs approval: {', '.join(missing)}", "JUSTIFICATION_REQUIRED")
     app.homepage_url = registry.check_uri(
@@ -364,10 +367,15 @@ async def request_approval(
     )
     app.support_contact = payload.support_contact
     app.security_contact = payload.security_contact
-    app.scope_justifications = {name: payload.scope_justifications[name].strip() for name in needing}
+    app.scope_justifications = {
+        name: (payload.scope_justifications.get(name) or "").strip() or earlier[name]
+        for name in approval_scopes
+        if (payload.scope_justifications.get(name) or "").strip() or earlier.get(name)
+    }
     app.terms_accepted_at = registry.now()
     app.status = registry.PENDING
     app.review_note = None
+    app.review_version += 1
     app.updated_at = registry.now()
     await registry.call(admin.update_client(app.server_client_id, registry.app_client_spec(app)))
     db.add(app)

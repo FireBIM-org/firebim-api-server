@@ -15,6 +15,7 @@ carry them without asking) and may hold open-tier scopes only.
 
 from __future__ import annotations
 
+import copy
 import ipaddress
 import logging
 import secrets
@@ -97,8 +98,9 @@ def check_requested_scopes(requested: list[str], tiers: dict[str, ClientScope], 
 
 
 def granted_app_scopes(app: OAuthApp, tiers: dict[str, ClientScope]) -> list[str]:
-    """The API scopes an app may hold now: its requested open-tier scopes plus the approval-tier ones approved."""
-    approved = set(app.approved_scopes or [])
+    """The API scopes an app may hold now: its requested open-tier scopes plus, while it is verified, the approval-tier
+    ones approved."""
+    approved = set(app.approved_scopes or []) if app.verified else set()
     granted = []
     for name in app.scopes or []:
         scope = tiers.get(name)
@@ -322,6 +324,64 @@ def now() -> datetime:
 
 
 # --- apps -------------------------------------------------------------------------------------------------------------
+
+# Fields a reviewer looks at: a change of any of them changes the app's review_version.
+REVIEWED_FIELDS = (
+    "name",
+    "description",
+    "redirect_uris",
+    "web_origins",
+    "post_logout_redirect_uris",
+    "device_flow",
+    "scopes",
+    "homepage_url",
+    "privacy_policy_url",
+    "logo_url",
+    "support_contact",
+)
+# Where users are sent and what they are shown: a change of any of them makes a verified app unverified again until it
+# is reviewed again.
+MATERIAL_FIELDS = frozenset(
+    {
+        "name",
+        "logo_url",
+        "homepage_url",
+        "privacy_policy_url",
+        "redirect_uris",
+        "web_origins",
+        "post_logout_redirect_uris",
+    }
+)
+
+
+def reviewed_values(app: OAuthApp) -> dict[str, Any]:
+    return {name: copy.deepcopy(getattr(app, name)) for name in REVIEWED_FIELDS}
+
+
+def note_changes(app: OAuthApp, before: dict[str, Any]) -> None:
+    """After a change of ``app`` from ``before``: a new review_version if a reviewed field changed, and back to
+    unverified (and out of an earlier approval) if a material one did."""
+    changed = {name for name, value in before.items() if getattr(app, name) != value}
+    if not changed:
+        return
+    app.review_version += 1
+    if app.verified and changed & MATERIAL_FIELDS:
+        app.verified = False
+        if app.status in (APPROVED, PENDING):
+            app.status = UNAPPROVED
+        app.review_note = None
+
+
+def submission_gaps(app: OAuthApp) -> list[str]:
+    """What the app's approval request lacks (empty when it is complete)."""
+    required = {
+        "terms": app.terms_accepted_at,
+        "homepage": app.homepage_url,
+        "privacy policy": app.privacy_policy_url,
+        "support contact": app.support_contact,
+        "security contact": app.security_contact,
+    }
+    return [name for name, value in required.items() if not value]
 
 
 def app_client_spec(app: OAuthApp, *, enabled: bool = True) -> ClientSpec:

@@ -296,8 +296,20 @@ only tokens with the built-in `kc-admin-api` client scope, which the API request
 
 Rules: unapproved apps hold only open-tier scopes (assigned as optional client scopes, so the consent screen lists
 them, with the `OIDC_AUDIENCE` scope as default), show the "unverified" warning (`firebim.verified=false`) and are
-capped at `UNAPPROVED_APP_USER_CAP` users. Approval adds the approval-tier scopes granted and lifts both; asking for
-more approval-tier scopes later sends the app back to review. First-party scopes are never assignable. Redirect URIs
+capped at `UNAPPROVED_APP_USER_CAP` users. Approval adds the approval-tier scopes granted and lifts both. Review:
+
+- **What can be approved:** only a submitted, complete request (terms, homepage, privacy policy, support and security
+  contacts), and only with a justification for every approval-tier scope granted.
+- **Stale decisions:** every change of a reviewed field, a request and a decision changes the app's `review_version`.
+  `approve` and `reject` name the version the reviewer looked at; a stale one gets 409 `STALE_REVIEW`.
+- **Material changes:** a change of name, logo, homepage, privacy policy, redirect, post-logout or web origin URIs
+  makes an approved app unverified again until a new review: the warning and the cap return, and its approval-tier
+  scopes leave the client. The approved set stays recorded.
+  - Users who consented keep their consent and their sessions.
+  - New authorizations no longer get the approval-tier scopes. Tokens already issued keep them for at most their 5
+    minutes.
+- **New approval-tier scopes:** an approval-tier scope added later takes effect only after a new request and review;
+  until then an approved app keeps what was approved. First-party scopes are never assignable. Redirect URIs
 are exact (no wildcards), HTTPS or loopback HTTP (native apps, local development); web origins must be origins of
 redirect URIs, and confidential apps have none. Suspension disables the client and the API refuses its tokens at once. CORS allows
 `BACKEND_CORS_ORIGINS` plus the web origins of registered apps that are not suspended (without credentials).
