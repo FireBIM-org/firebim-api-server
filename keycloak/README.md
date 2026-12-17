@@ -42,6 +42,14 @@ uv run keycloak/provision.py keycloak/realm.yaml
 below). `uv run` reads the script's own dependencies (httpx, PyYAML) from its header, so it needs no project
 environment. docker-compose runs it as the one-shot service `keycloak-provision`, with `local.yaml` added.
 
+In a cluster, provisioning and the scheduled check run as Kubernetes Jobs from the API image, which carries
+`provision.py` and `realm.yaml` (not `local.yaml`) and their dependencies, with the same variables:
+
+```bash
+python keycloak/provision.py keycloak/realm.yaml
+python keycloak/provision.py --check keycloak/realm.yaml
+```
+
 Anything the files do not name is left alone, with two exceptions that the files own completely: the fine-grained
 admin permissions and the client policies. A user's password is set only when provisioning creates the user.
 

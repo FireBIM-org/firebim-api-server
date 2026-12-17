@@ -334,6 +334,14 @@ It creates each user in Keycloak without a password (or reuses the existing one)
 the credentials of a temporary client that has `realm-admin` (`AUTH_SERVER_ADMIN_CLIENT_ID`/`_SECRET`): the API's own
 admin client may not add anyone to `ADMIN_GROUP`.
 
+In a cluster, run both steps as Kubernetes Jobs from the API image, which carries the script, with the API's
+environment, that client's credentials and the export mounted (for example at `/export`):
+
+```bash
+alembic upgrade head
+python scripts/migrate_authentik_users.py /export/export.json --dry-run
+```
+
 ### Limits and hardening
 
 | Setting | Default | Effect |

@@ -38,6 +38,9 @@ COPY --from=builder /app/.venv /app/.venv
 COPY app/ /app/app/
 COPY alembic/ /app/alembic/
 COPY alembic.ini /app
+# Realm provisioning and the Authentik user migration, run as Kubernetes Jobs with this image's interpreter
+COPY keycloak/provision.py keycloak/realm.yaml /app/keycloak/
+COPY scripts/migrate_authentik_users.py /app/scripts/
 
 # Add a non-root user to run the app
 RUN addgroup --system --gid 1001 appgroup && \
