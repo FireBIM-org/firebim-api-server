@@ -1,7 +1,7 @@
 """Store the size of uploaded IFC models and IDS files
 
 Revision ID: 5b7e1c9d2a34
-Revises: 3f8a2d6c1e47
+Revises: 5c2b7e9d4a10
 Create Date: 2026-12-17 20:00:00.000000
 
 The API also creates missing tables with create_all at startup, so a new database may have the columns already.
@@ -15,7 +15,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision: str = '5b7e1c9d2a34'
-down_revision: Union[str, None] = '3f8a2d6c1e47'
+down_revision: Union[str, None] = '5c2b7e9d4a10'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
