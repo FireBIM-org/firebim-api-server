@@ -49,6 +49,12 @@ def test_migration_dry_run_writes_nothing(keycloak, session, api_users):
     assert summary.admins_added == ["ingrid.holm"]
     assert summary.subjects_set == ["ingrid.holm", "jonas.lund", "olaf.berg"]
     assert summary.no_local_user == ["maria.santos"]
+    assert summary.names_set == [
+        "ingrid.holm: first name Ingrid, last name Holm",
+        "jonas.lund: first name Jonas",
+        "maria.santos: first name Maria dos, last name Santos",
+    ]
+    assert summary.no_last_name == ["jonas.lund", "olaf.berg"]
     assert set(keycloak.users) == {"kc-dev"}
     assert all(user.subject is None for user in session.exec(select(User)).all())
     assert not any(
@@ -67,6 +73,11 @@ def test_migration_creates_users_links_subjects_and_is_idempotent(keycloak, sess
     assert summary.errors == [] and summary.conflicts == []
     by_name = {user["username"]: user for user in keycloak.users.values()}
     assert by_name["olaf.berg"]["enabled"] is False
+    assert (by_name["ingrid.holm"]["firstName"], by_name["ingrid.holm"]["lastName"]) == ("Ingrid", "Holm")
+    assert (by_name["maria.santos"]["firstName"], by_name["maria.santos"]["lastName"]) == ("Maria dos", "Santos")
+    assert "lastName" not in by_name["olaf.berg"] and "firstName" not in by_name["olaf.berg"]
+    # jonas.lund already had an account without names: it gets the export's one-word name as its first name.
+    assert by_name["jonas.lund"]["firstName"] == "Jonas" and "lastName" not in by_name["jonas.lund"]
     assert "credentials" not in by_name["ingrid.holm"]  # no password: they use "Forgot password"
     assert keycloak.group_members["group-admins"] == {by_name["ingrid.holm"]["id"]}
     # The admin sets up a one-time code at the first sign-in; the admin pages refuse an account without one.
@@ -82,11 +93,49 @@ def test_migration_creates_users_links_subjects_and_is_idempotent(keycloak, sess
     assert again.created == []
     assert again.reused == ["ingrid.holm", "jonas.lund", "maria.santos", "olaf.berg"]
     assert again.subjects_already_set == ["ingrid.holm", "jonas.lund", "olaf.berg"]
+    assert again.names_set == []
+    assert again.no_last_name == ["jonas.lund", "olaf.berg"]
     assert len(keycloak.users) == 5
 
     migration.print_summary(again)
     out = capsys.readouterr().out
     assert "Forgot password" in out and "maria.santos <maria.santos@acme.test>" in out
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Ingrid Holm", ("Ingrid", "Holm")),
+        ("  Maria \t dos   Santos ", ("Maria dos", "Santos")),
+        ("Jonas", ("Jonas", None)),
+        ("   ", (None, None)),
+        (None, (None, None)),
+    ],
+)
+def test_split_name_at_the_last_space(name, expected):
+    assert migration.split_name(name) == expected
+
+
+def test_migration_never_overwrites_a_name_and_fills_in_a_missing_one(keycloak, session):
+    named = keycloak.add_user("ingrid.holm", "ingrid.holm@firebim.test")
+    keycloak.users[named]["lastName"] = "Holm-Berg"  # one name is enough to leave the account's names alone
+    unnamed = keycloak.add_user("jonas.lund", "jonas.lund@firebim.test")
+    users = [
+        migration.ExportedUser("ingrid.holm", "ingrid.holm@firebim.test", True, False, "Ingrid Holm"),
+        migration.ExportedUser("jonas.lund", "jonas.lund@firebim.test", True, False, "Jonas Lund"),
+    ]
+    admin = keycloak.admin()
+
+    dry = _run(migration.migrate(users, admin, session, dry_run=True))
+    assert dry.names_set == ["jonas.lund: first name Jonas, last name Lund"]
+    assert "firstName" not in keycloak.users[unnamed]
+    assert not any(request.method == "PUT" for request in keycloak.requests)
+
+    summary = _run(migration.migrate(users, admin, session, dry_run=False))
+    assert summary.names_set == ["jonas.lund: first name Jonas, last name Lund"]
+    assert summary.no_last_name == []
+    assert "firstName" not in keycloak.users[named] and keycloak.users[named]["lastName"] == "Holm-Berg"
+    assert (keycloak.users[unnamed]["firstName"], keycloak.users[unnamed]["lastName"]) == ("Jonas", "Lund")
 
 
 def test_migration_reuses_a_keycloak_user_found_by_email(keycloak, session, api_users):
@@ -121,3 +170,12 @@ def test_load_export_rejects_bad_input(tmp_path):
     path.write_text(json.dumps([{"username": " "}]))
     with pytest.raises(ValueError):
         migration.load_export(path)
+    path.write_text(json.dumps([{"username": "x", "name": ["X", "Y"]}]))
+    with pytest.raises(ValueError):
+        migration.load_export(path)
+
+
+def test_load_export_without_names(tmp_path):
+    path = tmp_path / "export.json"
+    path.write_text(json.dumps([{"username": "x", "email": "x@firebim.test"}, {"username": "y", "name": None}]))
+    assert [user.name for user in migration.load_export(path)] == [None, None]

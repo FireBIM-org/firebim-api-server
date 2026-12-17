@@ -1,6 +1,6 @@
 [
-  {"username": "ingrid.holm", "email": "ingrid.holm@firebim.test", "is_active": true, "is_admin": true},
-  {"username": "jonas.lund", "email": "jonas.lund@firebim.test", "is_active": true, "is_admin": false},
-  {"username": "maria.santos", "email": "maria.santos@acme.test", "is_active": true, "is_admin": false},
-  {"username": "olaf.berg", "email": "olaf.berg@firebim.test", "is_active": false, "is_admin": false}
+  {"username": "ingrid.holm", "email": "ingrid.holm@firebim.test", "is_active": true, "is_admin": true, "name": "Ingrid Holm"},
+  {"username": "jonas.lund", "email": "jonas.lund@firebim.test", "is_active": true, "is_admin": false, "name": "Jonas"},
+  {"username": "maria.santos", "email": "maria.santos@acme.test", "is_active": true, "is_admin": false, "name": " Maria  dos Santos "},
+  {"username": "olaf.berg", "email": "olaf.berg@firebim.test", "is_active": false, "is_admin": false, "name": null}
 ]

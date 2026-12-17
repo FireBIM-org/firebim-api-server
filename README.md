@@ -321,7 +321,7 @@ none. Accounts with an unverified address and administrators' accounts are repor
 Run the Alembic migrations first (`uv run alembic upgrade head`): `7c1e4f2a9b10` adds `users.subject`, which
 `create_all` at startup does not add to an existing `users` table. A deployed database without an `alembic_version` table needs
 `uv run alembic stamp d9553d63ba7d` before `uv run alembic upgrade head`. Then, with an Authentik export (a JSON list
-of `{username, email, is_active, is_admin}`):
+of `{username, email, is_active, is_admin, name}`, where `name` is Authentik's full name, optional, a string or null):
 
 ```bash
 uv run python scripts/migrate_authentik_users.py export.json --dry-run
@@ -330,9 +330,18 @@ uv run python scripts/migrate_authentik_users.py export.json
 
 It creates each user in Keycloak without a password (or reuses the existing one), adds admins to `ADMIN_GROUP`, sets
 `users.subject` matched by username, and prints the users to email with the "Forgot password" instructions.
+It sets the first and last name from `name`, split at the last space as Keycloak splits a single name from an
+identity provider (`Maria dos Santos`: first name `Maria dos`, last name `Santos`); a one-word name is the first name
+only. A reused account gets the names only if it has neither, so a name already in Keycloak is never overwritten.
 `authentik_sub` stays for rollback. `scripts/fixtures/authentik-export.example.json` is a made-up example. Run it with
 the credentials of a temporary client that has `realm-admin` (`AUTH_SERVER_ADMIN_CLIENT_ID`/`_SECRET`): the API's own
 admin client may not add anyone to `ADMIN_GROUP`.
+
+What a moved user sees (tested on 26.8.3): "Forgot password" sends the reset mail; its link first asks them to verify
+their address, which sends a second mail, because migrated accounts start with an unverified address; that link
+leads to "Update password", and after it they are signed in. The realm's user profile requires a first and a last
+name, so a user without both is shown "Update account information" after the new password, with any first name
+already filled in. A user with a full name sees no such page. The summary lists the users without a last name.
 
 In a cluster, run both steps as Kubernetes Jobs from the API image, which carries the script, with the API's
 environment, that client's credentials and the export mounted (for example at `/export`):

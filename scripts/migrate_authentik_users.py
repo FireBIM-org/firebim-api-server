@@ -3,17 +3,21 @@
     uv run python scripts/migrate_authentik_users.py scripts/fixtures/authentik-export.example.json --dry-run
     uv run python scripts/migrate_authentik_users.py export.json
 
-The export is a JSON list of ``{"username", "email", "is_active", "is_admin"}`` (step 2). For each user the script
+The export is a JSON list of ``{"username", "email", "is_active", "is_admin", "name"}`` (step 2); ``name``, Authentik's
+full name, is optional and may be null. For each user the script
 
 - creates the user in Keycloak through the admin API, enabled as in Authentik and without a password, or reuses the
   Keycloak user that already has this username (or email), so running it again changes nothing (step 3);
+- sets the first and last name from ``name``, split at the last space as Keycloak splits a single name from an
+  identity provider; one word is the first name only. A reused user gets them only if it has neither name yet;
 - adds admins to ADMIN_GROUP, which reaches the API in the ``groups`` claim, and has them set up a one-time code at
   their first sign-in (step 5);
 - sets ``users.subject`` of the API's user with the same username to the Keycloak user id (step 4; run the Alembic
   migration 7c1e4f2a9b10 first). A local user whose subject is already set to another id is reported, not changed.
 
 It prints a summary and the users to email with the "Forgot password" instructions (step 7). ``--dry-run`` only
-reads: it reports what it would create, link and add, and writes nothing.
+reads: it reports what it would create, name, link and add, and writes nothing. The summary lists the users left
+without a last name: Keycloak asks them for it at their first sign-in (README, "Moving users from Authentik").
 
 Needs the API's database settings (POSTGRES_*) and AUTH_SERVER_ADMIN_URL and AUTH_SERVER_TOKEN_URL. Run it with
 AUTH_SERVER_ADMIN_CLIENT_ID/_SECRET of a temporary confidential client that has the realm-management role realm-admin
@@ -48,6 +52,7 @@ class ExportedUser:
     email: str | None
     is_active: bool
     is_admin: bool
+    name: str | None = None
 
 
 @dataclass
@@ -55,6 +60,8 @@ class Summary:
     dry_run: bool
     created: list[str] = field(default_factory=list)
     reused: list[str] = field(default_factory=list)
+    names_set: list[str] = field(default_factory=list)
+    no_last_name: list[str] = field(default_factory=list)
     admins_added: list[str] = field(default_factory=list)
     subjects_set: list[str] = field(default_factory=list)
     subjects_already_set: list[str] = field(default_factory=list)
@@ -76,15 +83,30 @@ def load_export(path: Path) -> list[ExportedUser]:
         username = str(item["username"]).strip()
         if not username:
             raise ValueError("Every exported user needs a username")
+        name = item.get("name")
+        if name is not None and not isinstance(name, str):
+            raise ValueError(f"The name of {username} must be a string or null")
         users.append(
             ExportedUser(
                 username=username,
                 email=(str(item["email"]).strip() or None) if item.get("email") else None,
                 is_active=bool(item.get("is_active", True)),
                 is_admin=bool(item.get("is_admin", False)),
+                name=name,
             )
         )
     return users
+
+
+def split_name(name: str | None) -> tuple[str | None, str | None]:
+    """First and last name from one full name: split at the last space, as Keycloak splits a single ``name`` from an
+    identity provider (BrokeredIdentityContext.setName), after trimming and collapsing whitespace."""
+    words = (name or "").split()
+    if not words:
+        return None, None
+    if len(words) == 1:
+        return words[0], None
+    return " ".join(words[:-1]), words[-1]
 
 
 async def _keycloak_user(admin: AuthServerAdmin, user: ExportedUser) -> dict[str, Any] | None:
@@ -93,6 +115,19 @@ async def _keycloak_user(admin: AuthServerAdmin, user: ExportedUser) -> dict[str
         # Realms that use the email address as username store the email as the username.
         found = await admin.find_user_by_email(user.email)
     return found
+
+
+async def _fill_in_names(
+    admin: AuthServerAdmin, user_id: str, first_name: str | None, last_name: str | None, *, dry_run: bool
+) -> tuple[str | None, str | None, bool]:
+    """Give an existing account the export's names if it has neither, never overwriting one. Returns the account's
+    first and last name afterwards and whether they are the export's."""
+    account = await admin.get_user(user_id)
+    if account.get("firstName") or account.get("lastName") or not first_name:
+        return account.get("firstName"), account.get("lastName"), False
+    if not dry_run:
+        await admin.set_user_names(account, first_name=first_name, last_name=last_name)
+    return first_name, last_name, True
 
 
 async def migrate(users: list[ExportedUser], admin: AuthServerAdmin, db: Session, *, dry_run: bool) -> Summary:
@@ -104,6 +139,7 @@ async def migrate(users: list[ExportedUser], admin: AuthServerAdmin, db: Session
             raise AuthServerError(f"The admin group {settings.ADMIN_GROUP!r} does not exist in Keycloak")
     for user in users:
         try:
+            first_name, last_name = split_name(user.name)
             existing = await _keycloak_user(admin, user)
             if existing is not None:
                 subject = existing["id"]
@@ -113,7 +149,13 @@ async def migrate(users: list[ExportedUser], admin: AuthServerAdmin, db: Session
                 summary.created.append(user.username)
             else:
                 try:
-                    subject = await admin.create_user(username=user.username, email=user.email, enabled=user.is_active)
+                    subject = await admin.create_user(
+                        username=user.username,
+                        email=user.email,
+                        enabled=user.is_active,
+                        first_name=first_name,
+                        last_name=last_name,
+                    )
                 except AuthServerConflict:
                     # Created meanwhile, or the email belongs to another Keycloak user.
                     existing = await _keycloak_user(admin, user)
@@ -123,6 +165,17 @@ async def migrate(users: list[ExportedUser], admin: AuthServerAdmin, db: Session
                     summary.reused.append(user.username)
                 else:
                     summary.created.append(user.username)
+
+            if existing is None:
+                first, last, named = first_name, last_name, first_name is not None
+            else:
+                first, last, named = await _fill_in_names(admin, subject, first_name, last_name, dry_run=dry_run)
+            if named:
+                summary.names_set.append(
+                    f"{user.username}: first name {first}" + (f", last name {last}" if last else "")
+                )
+            if not last:
+                summary.no_last_name.append(user.username)
 
             if user.is_admin:
                 if not dry_run:
@@ -163,6 +216,8 @@ def print_summary(summary: Summary) -> None:
     for label, names in (
         ("Created in Keycloak", summary.created),
         ("Already in Keycloak (reused)", summary.reused),
+        ("Names set", summary.names_set),
+        ("Without a last name (asked for it at the first sign-in)", summary.no_last_name),
         (f"Added to {settings.ADMIN_GROUP}", summary.admins_added),
         ("users.subject set", summary.subjects_set),
         ("users.subject already set", summary.subjects_already_set),

@@ -486,11 +486,23 @@ class AuthServerAdmin:
         matches = [item for item in response.json() if (item.get("email") or "").lower() == email.lower()]
         return matches[0] if matches else None
 
-    async def create_user(self, *, username: str, email: str | None, enabled: bool = True) -> str:
+    async def create_user(
+        self,
+        *,
+        username: str,
+        email: str | None,
+        enabled: bool = True,
+        first_name: str | None = None,
+        last_name: str | None = None,
+    ) -> str:
         """Create a user without credentials; returns its id. The user sets a password with "Forgot password"."""
         body: dict[str, Any] = {"username": username, "enabled": enabled, "emailVerified": False}
         if email:
             body["email"] = email
+        if first_name:
+            body["firstName"] = first_name
+        if last_name:
+            body["lastName"] = last_name
         response = await self._request("POST", "/users", json_body=body)
         user_id = _location_id(response)
         if user_id is None:
@@ -499,6 +511,15 @@ class AuthServerAdmin:
                 raise AuthServerUnavailable(f"created user {username} cannot be found")
             user_id = found["id"]
         return user_id
+
+    async def get_user(self, user_id: str) -> dict[str, Any]:
+        """The user's full representation."""
+        return (await self._request("GET", f"/users/{quote(user_id, safe='')}")).json()
+
+    async def set_user_names(self, user: dict[str, Any], *, first_name: str | None, last_name: str | None) -> None:
+        """Set the names of ``user`` (its full representation, from get_user); an empty one is left as it is."""
+        names = {key: value for key, value in (("firstName", first_name), ("lastName", last_name)) if value}
+        await self._request("PUT", f"/users/{quote(user['id'], safe='')}", json_body={**user, **names})
 
     async def find_group(self, name: str) -> dict[str, Any] | None:
         """The top-level group called ``name``."""
