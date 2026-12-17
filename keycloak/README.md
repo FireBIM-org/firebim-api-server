@@ -148,16 +148,17 @@ Each company provider is therefore restricted, by configuration, to its organiza
 | Essential claim value (`claimFilterValue`) | `(?i)[^@\s]+@(acme\.test\|acme\.example)`: the organization's verified domains, matched in full | |
 | Disable user info (`disableUserInfo`) | on | Otherwise Keycloak takes the email from userinfo, which the filter does not check: a provider could put its own domain in the ID token and another address in userinfo (tested: that took over the other account) |
 | First login flow | `firebim company first login` | Links an existing account at the company's domains without further screens |
+| Pass login_hint (`loginHint`) | on | The address the user gave FireBIM (typed, or the web app's `login_hint`) is filled in on the company's sign-in page. It goes to the provider Keycloak sends the user to, normally the one their address's domain is routed to |
 
-Every provisioning run sets all five on every identity provider linked to an organization **in the live realm**,
+Every provisioning run sets all six on every identity provider linked to an organization **in the live realm**,
 including one created by hand in the admin console, from the verified domains of its organizations, and logs what it
 changed. It fails, naming the provider, for an enabled linked provider it cannot restrict: a SAML provider (these
 settings are OpenID Connect ones; see "SAML identity providers" below), or one whose organizations have no verified
 domain. A disabled provider is skipped. The provider must send `email` in its ID token
 (OpenID Connect providers commonly do).
 
-`provision.py --check keycloak/realm.yaml` changes nothing and exits non-zero when a linked provider is not in the
-restricted state, for example after a domain was added or a setting changed by hand. It needs only `KC_URL` and the
+`provision.py --check keycloak/realm.yaml` changes nothing and exits non-zero when a linked provider lacks any of
+the six (it reports them as "not restricted"), for example after a domain was added or a setting changed by hand. It needs only `KC_URL` and the
 admin credentials; run it on a schedule against staging and production.
 
 The API's onboarding endpoint cannot check this itself: its narrowed admin client may not read identity provider
