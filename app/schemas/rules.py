@@ -156,6 +156,7 @@ class RulePublishResponse(BaseModel):
     entry: str | None = None
     element_count: int = 0
     label: str | None = None
+    warnings: list[str] = Field(default_factory=list)
     success: bool = True
     error: str | None = None
     message: str | None = None

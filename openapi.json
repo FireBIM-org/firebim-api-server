@@ -21514,6 +21514,13 @@
             ],
             "title": "Label"
           },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
           "success": {
             "type": "boolean",
             "title": "Success",
