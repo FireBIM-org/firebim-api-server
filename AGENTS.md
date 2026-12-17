@@ -26,7 +26,7 @@ Stack: Python 3.13 with `uv` (not pip or Poetry), PostgreSQL + Alembic, RabbitMQ
 - After any change to routes, parameters, request/response schemas or their descriptions, run `make openapi` and commit the regenerated `openapi.json` in the same PR. CI fails if regenerating changes the file.
 - `make openapi` writes the canonical form (`scripts/format_openapi.py`: 2-space indent, non-ASCII written as itself, trailing newline). The webapp keeps a byte-identical copy and checks it with the same script, so keep the two copies of that script the same.
 - Say in the PR description that the API contract changed, so the webapp can pick it up.
-- The API contract workflow (`.github/workflows/api-contract.yml`) compares `openapi.json` with the PR's base branch using oasdiff and fails on changes that break clients: a removed endpoint or field, a newly required parameter, a narrower or changed type. If the break is intended, add the `breaking-api-change` label and say in the PR description what clients must change. The job summary lists every change.
+- The API contract workflow (`.github/workflows/api-contract.yml`) compares `openapi.json` with the base commit of the PR's test merge using oasdiff and fails on changes that break clients: a removed endpoint or field, a newly required parameter, a narrower or changed type. If the break is intended, add the `breaking-api-change` label and say in the PR description what clients must change. The label does not override a failure of oasdiff itself, such as an unreadable spec. The job summary lists every change.
 
 ## Local stack
 
