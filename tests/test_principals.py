@@ -7,13 +7,13 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
+from app.auth import owner_status
 from app.auth.jwt import get_current_principal
 from app.auth.principal import Principal, PrincipalKind
 from app.core.config import settings
 from app.core.errors import install_error_handlers
 from app.models.database import get_db
 from app.models.models import OAuthApp, OAuthAppUser, ServiceAccount, User
-from app.auth import owner_status
 from tests.auth_helpers import issue_token, use_real_auth
 from tests.fake_keycloak import FakeKeycloak
 
