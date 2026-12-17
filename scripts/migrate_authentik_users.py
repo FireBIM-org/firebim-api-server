@@ -1,4 +1,4 @@
-"""Move the users exported from Authentik to Keycloak (design "Migration from Authentik", steps 2 to 5).
+"""Move the users exported from Authentik to Keycloak (docs/auth-design.md, "Migration from Authentik", steps 2 to 5).
 
     uv run python scripts/migrate_authentik_users.py scripts/fixtures/authentik-export.example.json --dry-run
     uv run python scripts/migrate_authentik_users.py export.json
