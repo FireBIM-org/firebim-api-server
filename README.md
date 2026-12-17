@@ -239,7 +239,7 @@ Every authenticated route needs the scope of its router (`app/auth/scopes.py`), 
 | Routes | Read (GET, and POSTs that only compute or read) | Write |
 | --- | --- | --- |
 | `/ifc-models`, `/ids-files` | `models:read` | `models:write` |
-| `/rules`, `/rulebuilder`, `/graphs` | `rules:read` | `rules:write` |
+| `/rules`, `/rulebuilder`, `/graphs` | `rules:read` (the graphs of IFC models also `models:read`) | `rules:write` |
 | `/checks` | `checks:run` | `checks:run` |
 | `/ontologies`, `/lexicon` (authenticated routes) | `ontologies:read` | `ontologies:write` |
 | `GET /demo/approved` | `demo:approved` | |

@@ -192,9 +192,9 @@ client_scopes:
       - name: groups
         protocolMapper: oidc-group-membership-mapper
         config: {full.path: "false", claim.name: groups, access.token.claim: "true", id.token.claim: "true", userinfo.token.claim: "true", introspection.token.claim: "true"}
-  - {name: "models:read", tier: open, consent: "Read your IFC models and IDS files", description: "Read IFC models and IDS files"}
+  - {name: "models:read", tier: open, consent: "Read your IFC models, the graphs made from them, and your IDS files", description: "Read IFC models, their graphs and IDS files"}
   - {name: "models:write", tier: open, consent: "Upload, change and delete your IFC models and IDS files", description: "Upload, change and delete IFC models and IDS files"}
-  - {name: "rules:read", tier: open, consent: "Read your rules, rule builder workspaces and graphs", description: "Read rules, rule builder workspaces and graphs"}
+  - {name: "rules:read", tier: open, consent: "Read your rules, rule builder workspaces and published graphs", description: "Read rules, rule builder workspaces and published graphs (the graphs of IFC models also need models:read)"}
   - {name: "rules:write", tier: open, consent: "Create, change and publish rules, workspaces and graphs", description: "Create, change and publish rules, workspaces and graphs"}
   - {name: "checks:run", tier: open, consent: "Run checks and read their results", description: "Run checks and read their results"}
   - {name: "ontologies:read", tier: open, consent: "Read ontologies and lexicon profiles", description: "Read ontologies and the lexicon"}
