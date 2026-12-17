@@ -391,7 +391,13 @@ class AuthServerAdmin:
                 attributes.pop(name, None)
         if not spec.redirect_uris:
             attributes.pop(ATTR_PKCE, None)
+        # Optional fields the spec leaves out were cleared: clear them on the client too.
+        for name, value in ((ATTR_LOGO_URI, spec.logo_url), (ATTR_POLICY_URI, spec.privacy_policy_url)):
+            if not value:
+                attributes.pop(name, None)
         current.update(wanted)
+        if not spec.homepage_url:
+            current["baseUrl"] = ""
         current["attributes"] = attributes
         await self._request("PUT", f"/clients/{client_uuid}", json_body=current)
 

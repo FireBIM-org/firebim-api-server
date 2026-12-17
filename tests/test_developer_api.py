@@ -575,3 +575,69 @@ def test_unconfigured_admin_api_is_503(dev, monkeypatch):
     response = dev.get("/developer/scopes")
     assert response.status_code == 503
     assert response.json()["code"] == "AUTH_SERVER_NOT_CONFIGURED"
+
+
+# --- the registry and Keycloak stay in step -------------------------------------------------------------------------
+
+
+def test_clearing_an_optional_field_clears_it_on_the_client(dev, keycloak):
+    created = _create(
+        dev,
+        homepage_url="https://viewer.example",
+        privacy_policy_url="https://viewer.example/privacy",
+        logo_url="https://viewer.example/logo.png",
+    )
+    client = keycloak.client(created["client_id"])
+    assert client["baseUrl"] == "https://viewer.example"
+    assert client["attributes"]["policyUri"] == "https://viewer.example/privacy"
+    response = dev.patch(
+        f"/developer/apps/{created['id']}", json={"homepage_url": None, "privacy_policy_url": "", "logo_url": None}
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["homepage_url"], body["privacy_policy_url"], body["logo_url"]) == (None, None, None)
+    client = keycloak.client(created["client_id"])
+    assert not client.get("baseUrl")
+    assert "policyUri" not in client["attributes"] and "logoUri" not in client["attributes"]
+
+
+@pytest.mark.parametrize("field", ["homepage_url", "privacy_policy_url", "logo_url"])
+def test_public_pages_must_use_https_on_create_and_edit(dev, field):
+    response = dev.post("/developer/apps", json={**SPA, field: "http://viewer.example/page"})
+    assert (response.status_code, response.json()["code"]) == (422, "INVALID_CLIENT_METADATA")
+    created = _create(dev)
+    response = dev.patch(f"/developer/apps/{created['id']}", json={field: "http://viewer.example/page"})
+    assert (response.status_code, response.json()["code"]) == (422, "INVALID_CLIENT_METADATA")
+
+
+def test_a_failure_between_the_organization_accounts_two_rows_leaves_nothing(
+    dev, keycloak, session, test_user, monkeypatch
+):
+    from app.api import developer
+
+    session.add(OrganizationAdmin(organization_id="org-acme", user_id=test_user.id))
+    session.commit()
+    keycloak.add_organization("org-acme", "Acme", members=[])
+    keycloak.org_members["test-sub"] = {"org-acme"}
+
+    def fails_after_the_user_row(db, account, *, commit=True):
+        developer.provision_service_account_user.__wrapped__(db, account, commit=commit)
+        raise RuntimeError("the database went away")
+
+    fails_after_the_user_row.__wrapped__ = developer.provision_service_account_user
+    monkeypatch.setattr(developer, "provision_service_account_user", fails_after_the_user_row)
+    before = set(keycloak.clients)
+    response = dev.post(
+        "/developer/service-accounts",
+        json={
+            "name": "CI",
+            "auth_method": "client_secret",
+            "scopes": ["models:read"],
+            "owner": {"type": "organization", "organization_id": "org-acme"},
+        },
+    )
+    assert response.status_code == 500
+    session.rollback()
+    assert session.exec(select(ServiceAccount)).all() == []
+    assert session.exec(select(User).where(User.username.startswith("service-account-"))).all() == []
+    assert set(keycloak.clients) == before

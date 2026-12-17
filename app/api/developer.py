@@ -210,9 +210,11 @@ async def create_app(
         owner_type=owner_type,
         owner_id=owner_id,
         created_by=principal.user.id,
-        homepage_url=payload.homepage_url,
-        privacy_policy_url=payload.privacy_policy_url,
-        logo_url=payload.logo_url,
+        homepage_url=registry.check_optional_url(payload.homepage_url, registry.APP_URL_FIELDS["homepage_url"]),
+        privacy_policy_url=registry.check_optional_url(
+            payload.privacy_policy_url, registry.APP_URL_FIELDS["privacy_policy_url"]
+        ),
+        logo_url=registry.check_optional_url(payload.logo_url, registry.APP_URL_FIELDS["logo_url"]),
         support_contact=payload.support_contact,
         created_at=registry.now(),
     )
@@ -278,9 +280,12 @@ async def update_app(
         )
         app.redirect_uris, app.web_origins, app.post_logout_redirect_uris = redirects, origins, logouts
         app.device_flow = device_flow
-    for name in ("description", "homepage_url", "privacy_policy_url", "logo_url", "support_contact"):
+    for name in ("description", "support_contact"):
         if name in changes:
             setattr(app, name, changes[name])
+    for name, what in registry.APP_URL_FIELDS.items():
+        if name in changes:
+            setattr(app, name, registry.check_optional_url(changes[name], what))
     tiers = await registry.tiered_scopes(admin)
     if changes.get("scopes") is not None:
         app.scopes = registry.check_requested_scopes(changes["scopes"], tiers, allow_approval=True)
@@ -351,9 +356,11 @@ async def request_approval(
     missing = [name for name in needing if not (payload.scope_justifications.get(name) or "").strip()]
     if missing:
         raise ApiError(422, f"Justify each scope that needs approval: {', '.join(missing)}", "JUSTIFICATION_REQUIRED")
-    app.homepage_url = registry.check_uri(payload.homepage_url, allow_loopback_http=False, what="Homepage URL")
+    app.homepage_url = registry.check_uri(
+        payload.homepage_url, allow_loopback_http=False, what=registry.APP_URL_FIELDS["homepage_url"]
+    )
     app.privacy_policy_url = registry.check_uri(
-        payload.privacy_policy_url, allow_loopback_http=False, what="Privacy policy URL"
+        payload.privacy_policy_url, allow_loopback_http=False, what=registry.APP_URL_FIELDS["privacy_policy_url"]
     )
     app.support_contact = payload.support_contact
     app.security_contact = payload.security_contact
@@ -435,11 +442,11 @@ async def create_service_account(
         if payload.auth_method == "client_secret":
             secret = await registry.call(admin.get_client_secret(account.server_client_id))
         db.add(account)
+        if owner_type == "organization":
+            # The account and its own local user are committed together, or neither is.
+            provision_service_account_user(db, account, commit=False)
         db.commit()
         db.refresh(account)
-        if owner_type == "organization":
-            provision_service_account_user(db, account)
-            db.refresh(account)
     except Exception:
         db.rollback()
         logger.warning("Creating service account %s failed; deleting its client again", account.client_id)

@@ -128,8 +128,9 @@ def _service_account_principal(db: Session, account: ServiceAccount, claims: dic
     )
 
 
-def provision_service_account_user(db: Session, account: ServiceAccount) -> User:
-    """The local user row through which an organization service account owns its data (created if missing)."""
+def provision_service_account_user(db: Session, account: ServiceAccount, *, commit: bool = True) -> User:
+    """The local user row through which an organization service account owns its data (created if missing). With
+    ``commit`` False both rows are only flushed, for a caller that commits them together."""
     user = db.exec(select(User).where(User.subject == account.subject)).first()
     if user is None:
         user = User(subject=account.subject, username=f"service-account-{account.client_id}", email="", is_active=True)
@@ -137,6 +138,9 @@ def provision_service_account_user(db: Session, account: ServiceAccount) -> User
         db.flush()
     account.user_id = user.id
     db.add(account)
+    if not commit:
+        db.flush()
+        return user
     db.commit()
     db.refresh(user)
     return user

@@ -173,6 +173,17 @@ def check_uri(uri: str, *, allow_loopback_http: bool, what: str) -> str:
     raise _invalid(f"{what} {uri!r} must use HTTPS")
 
 
+# The app's optional public pages, with their names in messages: HTTPS only, wherever they are set.
+APP_URL_FIELDS = {"homepage_url": "Homepage URL", "privacy_policy_url": "Privacy policy URL", "logo_url": "Logo URL"}
+
+
+def check_optional_url(value: str | None, what: str) -> str | None:
+    """None for an empty value (the field is cleared), else ``value`` checked as an HTTPS URL."""
+    if value is None or not value.strip():
+        return None
+    return check_uri(value, allow_loopback_http=False, what=what)
+
+
 def check_web_origin(origin: str, redirect_origins: set[str]) -> str:
     origin = origin.strip().rstrip("/")
     try:
