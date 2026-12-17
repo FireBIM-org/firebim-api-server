@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -35,3 +36,39 @@ class IfcSqlDataUpload(BaseModel):
     entities: list[IfcEntityCreate] = []
     properties: list[IfcPropertyCreate] = []
     quantities: list[IfcQuantityCreate] = []
+
+
+class IfcModelSummary(BaseModel):
+    """An IFC model in the current user's list (GET /ifc-models)."""
+
+    id: str
+    filename: str
+    created_at: datetime
+    # set on the first change after the upload
+    updated_at: datetime | None = None
+    # pending, processing, processed or failed
+    status: str
+
+
+class IfcModelDetail(IfcModelSummary):
+    """One IFC model's metadata (GET /ifc-models/{id})."""
+
+    # the Celery task processing the model; unset until it is queued
+    task_id: str | None = None
+
+
+class IfcModelUploadResponse(BaseModel):
+    """POST /ifc-models: the model is stored and queued for processing."""
+
+    id: str
+    task_id: str | None = None
+    status: str
+
+
+class IfcDataPayloadResponse(BaseModel):
+    """POST /ifc-models/{id}/data-payload: what was stored."""
+
+    message: str
+    entity_count: int
+    property_count: int
+    quantity_count: int

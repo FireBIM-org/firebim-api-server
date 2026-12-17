@@ -354,7 +354,13 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/IfcModelSummary"
+                  },
+                  "type": "array",
+                  "title": "Response Get Models Ifc Models Get"
+                }
               }
             }
           }
@@ -387,7 +393,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/IfcModelUploadResponse"
+                }
               }
             }
           },
@@ -438,7 +446,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/IfcModelDetail"
+                }
               }
             }
           },
@@ -520,10 +530,13 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "The IFC-STEP file",
             "content": {
-              "application/json": {
-                "schema": {}
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
               }
             }
           },
@@ -579,7 +592,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/IfcDataPayloadResponse"
+                }
               }
             }
           },
@@ -609,7 +624,13 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/IdsFileSummary"
+                  },
+                  "type": "array",
+                  "title": "Response Get Ids Files Ids Files Get"
+                }
               }
             }
           }
@@ -642,7 +663,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/IdsFileUploadResponse"
+                }
               }
             }
           },
@@ -693,7 +716,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/IdsFileSummary"
+                }
               }
             }
           },
@@ -736,10 +761,13 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "The IDS file",
             "content": {
-              "application/json": {
-                "schema": {}
+              "application/xml": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
               }
             }
           },
@@ -3512,9 +3540,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Delete Dictionary Candidate Ontologies Candidates Dictionaries  Candidate Id  Delete"
+                  "$ref": "#/components/schemas/OntologyDictionaryCandidateDeleteResponse"
                 }
               }
             }
@@ -3607,7 +3633,10 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
               }
             }
           },
@@ -4601,7 +4630,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RulesHealthResponse"
+                }
               }
             }
           }
@@ -5702,7 +5733,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ChecksHealthResponse"
+                }
               }
             }
           }
@@ -6024,12 +6057,21 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
               }
             }
           },
           "503": {
-            "description": "Service Unavailable"
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -6046,12 +6088,21 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
               }
             }
           },
           "503": {
-            "description": "Service Unavailable"
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -10639,6 +10690,29 @@
         ],
         "title": "CheckSimpleRunResponse"
       },
+      "CheckSolverInfo": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "title": "Mode"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "implemented": {
+            "type": "boolean",
+            "title": "Implemented"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mode",
+          "description",
+          "implemented"
+        ],
+        "title": "CheckSolverInfo"
+      },
       "CheckTargetResult": {
         "properties": {
           "target_node": {
@@ -10740,6 +10814,46 @@
           "node_type"
         ],
         "title": "CheckTargetTraceStep"
+      },
+      "ChecksHealthResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "graph_uri_example": {
+            "type": "string",
+            "title": "Graph Uri Example"
+          },
+          "modes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Modes"
+          },
+          "default_solver": {
+            "type": "string",
+            "title": "Default Solver"
+          },
+          "solvers": {
+            "items": {
+              "$ref": "#/components/schemas/CheckSolverInfo"
+            },
+            "type": "array",
+            "title": "Solvers"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "graph_uri_example",
+          "modes",
+          "default_solver",
+          "solvers"
+        ],
+        "title": "ChecksHealthResponse",
+        "description": "GET /checks/health: the check modes and solvers this API offers."
       },
       "ClientSecret": {
         "properties": {
@@ -11369,6 +11483,108 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "HealthResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "checks": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Checks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "checks"
+        ],
+        "title": "HealthResponse",
+        "description": "Body of /health and /readyz (documentation only: the routes return it as a JSONResponse)."
+      },
+      "IdsFileSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "filename",
+          "created_at"
+        ],
+        "title": "IdsFileSummary",
+        "description": "An IDS file's metadata (GET /ids-files and GET /ids-files/{id})."
+      },
+      "IdsFileUploadResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "IdsFileUploadResponse",
+        "description": "POST /ids-files: the file is stored."
+      },
+      "IfcDataPayloadResponse": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "entity_count": {
+            "type": "integer",
+            "title": "Entity Count"
+          },
+          "property_count": {
+            "type": "integer",
+            "title": "Property Count"
+          },
+          "quantity_count": {
+            "type": "integer",
+            "title": "Quantity Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message",
+          "entity_count",
+          "property_count",
+          "quantity_count"
+        ],
+        "title": "IfcDataPayloadResponse",
+        "description": "POST /ifc-models/{id}/data-payload: what was stored."
+      },
       "IfcEntityCreate": {
         "properties": {
           "id": {
@@ -11419,6 +11635,131 @@
           "globalId"
         ],
         "title": "IfcEntityCreate"
+      },
+      "IfcModelDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "filename",
+          "created_at",
+          "status"
+        ],
+        "title": "IfcModelDetail",
+        "description": "One IFC model's metadata (GET /ifc-models/{id})."
+      },
+      "IfcModelSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "filename",
+          "created_at",
+          "status"
+        ],
+        "title": "IfcModelSummary",
+        "description": "An IFC model in the current user's list (GET /ifc-models)."
+      },
+      "IfcModelUploadResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "IfcModelUploadResponse",
+        "description": "POST /ifc-models: the model is stored and queued for processing."
       },
       "IfcPropertyCreate": {
         "properties": {
@@ -16367,6 +16708,24 @@
         ],
         "title": "OntologyDictionaryCandidateCreateRequest"
       },
+      "OntologyDictionaryCandidateDeleteResponse": {
+        "properties": {
+          "deleted": {
+            "type": "boolean",
+            "title": "Deleted"
+          },
+          "candidate_id": {
+            "type": "string",
+            "title": "Candidate Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deleted",
+          "candidate_id"
+        ],
+        "title": "OntologyDictionaryCandidateDeleteResponse"
+      },
       "OntologyDictionaryCandidateListResponse": {
         "properties": {
           "count": {
@@ -18389,14 +18748,12 @@
           "rule": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/RuleJson"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Rule"
+            ]
           },
           "rule_id": {
             "type": "string",
@@ -18515,14 +18872,12 @@
           "rule": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/RuleJson"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Rule"
+            ]
           },
           "element_count": {
             "type": "integer",
@@ -19346,9 +19701,7 @@
             "title": "Previous Target Id"
           },
           "rule": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Rule"
+            "$ref": "#/components/schemas/RuleJson"
           }
         },
         "type": "object",
@@ -19377,14 +19730,12 @@
           "rule": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/RuleJson"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Rule"
+            ]
           },
           "success": {
             "type": "boolean",
@@ -19525,9 +19876,7 @@
             "title": "Previous Target Id"
           },
           "rule": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Rule"
+            "$ref": "#/components/schemas/RuleJson"
           }
         },
         "type": "object",
@@ -20365,14 +20714,12 @@
           "rule": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/RuleJson"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Rule"
+            ]
           },
           "success": {
             "type": "boolean",
@@ -20458,9 +20805,7 @@
             "title": "Created Node Ids"
           },
           "rule": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Rule"
+            "$ref": "#/components/schemas/RuleJson"
           }
         },
         "type": "object",
@@ -20471,6 +20816,196 @@
           "rule"
         ],
         "title": "RuleForceEndResponse"
+      },
+      "RuleJson": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "entry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry"
+          },
+          "elements": {
+            "items": {
+              "$ref": "#/components/schemas/RuleJsonElement"
+            },
+            "type": "array",
+            "title": "Elements"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "RuleJson",
+        "description": "A rule as the API returns it (decompiled, assembled or edited): RuleDraft's fields, with `entry` unset when\nthe stored rule names none. Other keys are passed through."
+      },
+      "RuleJsonElement": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "element_type": {
+            "type": "string",
+            "title": "Element Type",
+            "default": "decision"
+          },
+          "target_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Class"
+          },
+          "property_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property Path"
+          },
+          "operator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operator"
+          },
+          "value": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "expression": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expression",
+            "description": "derive elements only: expression written to property_path (see app.rules.expressions)"
+          },
+          "true_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "True Path"
+          },
+          "false_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "False Path"
+          },
+          "unknown_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unknown Path"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Config"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "RuleJsonElement",
+        "description": "A rule element inside a rule the API returns. Keys beyond the payload fields, such as the decompiler's\nnode_type, are passed through."
       },
       "RuleLinkRequest": {
         "properties": {
@@ -21227,6 +21762,47 @@
           "element_count"
         ],
         "title": "RuleValidateResponse"
+      },
+      "RulesHealthResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "rule_element_id": {
+            "type": "string",
+            "title": "Rule Element Id"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "operator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operator"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "rule_element_id"
+        ],
+        "title": "RulesHealthResponse",
+        "description": "GET /rules/health: the rule builder works (it built a test rule element)."
       },
       "Scope": {
         "properties": {

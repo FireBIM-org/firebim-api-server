@@ -2,6 +2,7 @@ import logging
 import uuid
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
 from sqlmodel import Session, select
 
 from app.auth.jwt import get_current_active_user
@@ -10,13 +11,20 @@ from app.core.s3 import BUCKET_NAME, s3_client
 from app.core.uploads import (
     display_filename,
     ensure_upload_size,
+    file_download_responses,
     s3_download_response,
     safe_storage_filename,
     upload_file_to_s3,
 )
 from app.models.database import get_db
 from app.models.models import IfcEntity, IfcModel, IfcProperty, IfcQuantity, User
-from app.schemas.models import IfcSqlDataUpload
+from app.schemas.models import (
+    IfcDataPayloadResponse,
+    IfcModelDetail,
+    IfcModelSummary,
+    IfcModelUploadResponse,
+    IfcSqlDataUpload,
+)
 from app.storage.quota import delete_object_accounted
 from app.workers.celery_app import celery_app
 
@@ -27,7 +35,7 @@ scope_policy = ScopePolicy(MODELS_READ, MODELS_WRITE)
 router = APIRouter(prefix="/ifc-models", tags=["ifc-models"], dependencies=[Depends(scope_policy)])
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, response_model=IfcModelUploadResponse)
 async def upload_model(
     file: UploadFile = File(...), db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)
 ):
@@ -63,7 +71,7 @@ async def upload_model(
     return {"id": id, "task_id": task.id, "status": "processing"}
 
 
-@router.get("/{id}")
+@router.get("/{id}", response_model=IfcModelDetail)
 async def get_model(id: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
     """
     Get metadata for an IFC model by its ID.
@@ -88,7 +96,7 @@ async def get_model(id: str, db: Session = Depends(get_db), current_user: User =
     }
 
 
-@router.get("")
+@router.get("", response_model=list[IfcModelSummary])
 async def get_models(db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
     """
     Get all IFC models belonging to the current user.
@@ -107,7 +115,11 @@ async def get_models(db: Session = Depends(get_db), current_user: User = Depends
     ]
 
 
-@router.get("/{id}/download")
+@router.get(
+    "/{id}/download",
+    response_class=StreamingResponse,
+    responses=file_download_responses("application/octet-stream", "The IFC-STEP file"),
+)
 async def download_model(id: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
     """
     Download an IFC-STEP file by its ID.
@@ -127,7 +139,7 @@ async def download_model(id: str, db: Session = Depends(get_db), current_user: U
     )
 
 
-@router.post("/{id}/data-payload", status_code=201)
+@router.post("/{id}/data-payload", status_code=201, response_model=IfcDataPayloadResponse)
 async def upload_data_payload(
     id: str,
     data: IfcSqlDataUpload,
