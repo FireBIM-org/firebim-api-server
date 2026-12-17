@@ -18,6 +18,7 @@ import logging
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
+from urllib.parse import quote
 
 import jwt
 from fastapi import Depends, Request
@@ -28,7 +29,8 @@ from starlette.concurrency import run_in_threadpool
 from app.auth.activity import record_user_activity
 from app.auth.dpop import PROOF_ALGORITHMS, DPoPProofError, verify_dpop_proof
 from app.auth.oidc import decode_access_token, get_jwks_client
-from app.auth.principal import Principal, resolve_principal
+from app.auth.owner_status import require_enabled_owner
+from app.auth.principal import Principal, PrincipalKind, resolve_principal
 from app.core.config import settings
 from app.core.errors import ApiError
 from app.models.database import get_db
@@ -98,11 +100,21 @@ def presented_token(request: Request) -> PresentedToken | None:
 
 
 def request_url_for_dpop(request: Request) -> str:
-    """The URL of this request as the client sent it (a DPoP proof's ``htu``): API_PUBLIC_URL plus the path, because
-    behind a proxy the request URL the API sees has another scheme and host."""
-    if settings.API_PUBLIC_URL:
-        return settings.API_PUBLIC_URL.rstrip("/") + request.url.path
-    return str(request.url.replace(query="", fragment=""))
+    """The URL of this request as the client sent it (a DPoP proof's ``htu``), without query: the trusted public
+    origin API_PUBLIC_URL (behind a proxy the API sees another scheme and host), else the request's own, plus the path
+    exactly as it arrived (the ASGI ``raw_path``, still percent-encoded). A server that does not pass ``raw_path`` gets
+    the decoded path encoded again, which cannot tell an encoded slash from a slash."""
+    raw_path = request.scope.get("raw_path")
+    if raw_path:
+        path = raw_path.decode("latin-1").split("?", 1)[0]
+    else:
+        path = quote(request.scope.get("path", "/"), safe="/:@!$&'()*+,;=")
+    origin = (
+        settings.API_PUBLIC_URL.rstrip("/")
+        if settings.API_PUBLIC_URL
+        else f"{request.url.scheme}://{request.url.netloc}"
+    )
+    return origin + path
 
 
 def _verify_token_sync(token: str) -> dict[str, Any]:
@@ -174,6 +186,8 @@ async def get_current_user(
     """Authenticate the request, store its Principal on ``request.state.principal`` and return its local user."""
     claims, scheme = await verify_request_token(request)
     principal = resolve_principal(db, claims, token_scheme=scheme)
+    if principal.kind is PrincipalKind.PERSONAL_SERVICE_ACCOUNT:
+        await require_enabled_owner(principal.user)
     request.state.principal = principal
     user = principal.user
     # Return the connection to the pool now. A session holds its connection from the first query until it closes,

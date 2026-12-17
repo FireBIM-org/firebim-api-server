@@ -68,6 +68,7 @@ def test_a_provider_made_by_hand_is_restricted_to_its_organizations_domains():
         "claimFilterName": "email",
         "claimFilterValue": r"(?i)[^@\s]+@(acme\.example|acme\.test)",
         "disableUserInfo": "true",
+        "loginHint": "true",
     }
     assert provider["firstBrokerLoginFlowAlias"] == "firebim company first login"
     # A provider no organization links (social sign-in) is left alone; a second run changes nothing.

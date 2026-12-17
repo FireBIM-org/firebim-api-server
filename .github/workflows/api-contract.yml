@@ -28,30 +28,56 @@ jobs:
     name: Breaking API changes
     runs-on: ubuntu-latest
     steps:
+      # The pull_request event checks out the test merge of the PR into its base. Its first parent is the exact
+      # base commit that merge was made from, so compare with that rather than with the base branch, which may
+      # have moved since.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
       - name: Install oasdiff
         run: |
           curl -fsSLo "$RUNNER_TEMP/oasdiff.tar.gz" \
             "https://github.com/oasdiff/oasdiff/releases/download/v${OASDIFF_VERSION}/oasdiff_${OASDIFF_VERSION}_linux_amd64.tar.gz"
           echo "${OASDIFF_SHA256}  $RUNNER_TEMP/oasdiff.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/oasdiff.tar.gz" -C "$RUNNER_TEMP" oasdiff
-      - name: Compare openapi.json with the base branch
+      - name: Compare openapi.json with the base of the tested merge
         env:
-          BASE_REF: ${{ github.base_ref }}
           BREAK_ALLOWED: ${{ contains(github.event.pull_request.labels.*.name, 'breaking-api-change') }}
         run: |
           oasdiff="$RUNNER_TEMP/oasdiff"
-          git fetch --depth=1 origin "$BASE_REF"
-          git show FETCH_HEAD:openapi.json > "$RUNNER_TEMP/base.json"
-
-          "$oasdiff" changelog "$RUNNER_TEMP/base.json" openapi.json --format markdown >> "$GITHUB_STEP_SUMMARY"
-
-          if "$oasdiff" breaking "$RUNNER_TEMP/base.json" openapi.json --format githubactions --fail-on ERR; then
-            exit 0
+          if ! git rev-parse --verify --quiet 'HEAD^2' >/dev/null; then
+            echo "::error::HEAD is not the test merge of this pull request; cannot tell which base commit to compare with."
+            exit 1
           fi
-          if [ "$BREAK_ALLOWED" = "true" ]; then
-            echo "::warning::openapi.json has breaking changes; the breaking-api-change label marks them as intended."
-            exit 0
-          fi
-          echo "::error::openapi.json has breaking changes for API clients. If they are intended, add the breaking-api-change label and say in the PR description what clients must change."
-          exit 1
+          base_sha=$(git rev-parse 'HEAD^1')
+          echo "Comparing with base commit $base_sha"
+          git show "$base_sha:openapi.json" > "$RUNNER_TEMP/base.json"
+
+          tool_failed() {
+            echo "::error::oasdiff failed (exit status $1) before it could compare the specs. This is not a breaking change; the label does not override it."
+            exit "$1"
+          }
+
+          status=0
+          "$oasdiff" changelog "$RUNNER_TEMP/base.json" openapi.json --format markdown >> "$GITHUB_STEP_SUMMARY" || status=$?
+          [ "$status" -eq 0 ] || tool_failed "$status"
+
+          # oasdiff exits 1 when it finds breaking changes and with another non-zero status when it cannot load
+          # or compare the specs. Only the first can be overridden by the label.
+          "$oasdiff" breaking "$RUNNER_TEMP/base.json" openapi.json --format githubactions --fail-on ERR || status=$?
+          case "$status" in
+            0)
+              exit 0
+              ;;
+            1)
+              if [ "$BREAK_ALLOWED" = "true" ]; then
+                echo "::warning::openapi.json has breaking changes; the breaking-api-change label marks them as intended."
+                exit 0
+              fi
+              echo "::error::openapi.json has breaking changes for API clients. If they are intended, add the breaking-api-change label and say in the PR description what clients must change."
+              exit 1
+              ;;
+            *)
+              tool_failed "$status"
+              ;;
+          esac

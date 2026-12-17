@@ -2,8 +2,9 @@
 
 Same guard as the rest of /admin (app/auth/admin.py): admin group, admin scope and, when configured, step-up.
 Approval grants a set of approval-tier scopes and marks the client verified (``firebim.verified=true``), which lifts
-the user cap and removes the "unverified" warning from the consent screen. Suspension disables the client in the
-authorization server and the API refuses the access tokens it already issued (app/auth/principal.py).
+the user cap and removes the "unverified" warning from the consent screen. Only a complete, submitted request is
+approved, and every decision names the app's review_version the reviewer looked at. Suspension disables the client in
+the authorization server and the API refuses the access tokens it already issued (app/auth/principal.py).
 """
 
 from __future__ import annotations
@@ -33,6 +34,18 @@ def _app(db: Session, app_id: str) -> OAuthApp:
     return app
 
 
+def _current(app: OAuthApp, review_version: int) -> None:
+    if app.status != registry.PENDING:
+        raise ApiError(409, "Only a submitted request can be decided", "NOT_PENDING")
+    if review_version != app.review_version:
+        raise ApiError(
+            409,
+            f"The app changed since this review began (version {review_version}, now {app.review_version}); "
+            "look at it again",
+            "STALE_REVIEW",
+        )
+
+
 def _save(db: Session, app: OAuthApp) -> App:
     app.updated_at = registry.now()
     db.add(app)
@@ -59,10 +72,22 @@ async def approve_app(
     db: Session = Depends(get_db),
     admin: AuthServerAdmin = Depends(get_auth_server_admin),
 ) -> App:
-    """Approve the app with these approval-tier scopes (each must be one the app asks for)."""
+    """Approve the app's submitted request with these approval-tier scopes: each must be one the app asks for and
+    justified in the request, and the request must be complete (terms, homepage, privacy policy, contacts)."""
     app = _app(db, app_id)
     if app.status == registry.SUSPENDED:
         raise ApiError(409, "Lift the suspension before approving", "APP_SUSPENDED")
+    _current(app, payload.review_version)
+    gaps = registry.submission_gaps(app)
+    if gaps:
+        raise ApiError(409, f"The approval request is incomplete: {', '.join(gaps)}", "INCOMPLETE_REQUEST")
+    local = registry.development_redirects(app)
+    if local:
+        raise ApiError(
+            409,
+            f"An approved confidential app uses HTTPS only; remove the loopback HTTP URIs first: {', '.join(local)}",
+            "LOOPBACK_REDIRECT",
+        )
     tiers = await registry.tiered_scopes(admin)
     granted = list(dict.fromkeys(payload.scopes))
     for name in granted:
@@ -71,10 +96,13 @@ async def approve_app(
             raise ApiError(422, f"{name} is not an approval-tier scope", "NOT_AN_APPROVAL_SCOPE")
         if name not in (app.scopes or []):
             raise ApiError(422, f"The app does not ask for {name}", "SCOPE_NOT_REQUESTED")
+        if not (app.scope_justifications or {}).get(name):
+            raise ApiError(422, f"The request has no justification for {name}", "JUSTIFICATION_MISSING")
     app.approved_scopes = granted
     app.status = registry.APPROVED
     app.verified = True
     app.review_note = payload.note
+    app.review_version += 1
     await registry.call(admin.update_client_attributes(app.server_client_id, {ATTR_VERIFIED: "true"}))
     await registry.sync_app_scopes(admin, app, tiers)
     return _save(db, app)
@@ -90,9 +118,9 @@ async def reject_app(
     """Reject the pending review. An app approved before keeps its earlier approval, and the approval-tier scopes it
     asked for in this review are dropped from its request."""
     app = _app(db, app_id)
-    if app.status != registry.PENDING:
-        raise ApiError(409, "Only a pending review can be rejected", "NOT_PENDING")
+    _current(app, payload.review_version)
     app.review_note = payload.note
+    app.review_version += 1
     if app.verified:
         tiers = await registry.tiered_scopes(admin)
         approved = set(app.approved_scopes or [])

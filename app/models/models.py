@@ -2,7 +2,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Optional
 
-from sqlalchemy import JSON, BigInteger, ForeignKey, UniqueConstraint
+from sqlalchemy import JSON, BigInteger, ForeignKey, Integer, UniqueConstraint
 from sqlmodel import Column, DateTime, Field, Relationship, SQLModel
 
 
@@ -204,6 +204,9 @@ class OAuthApp(SQLModel, table=True):
     # The status to return to when a suspension is lifted.
     status_before_suspension: str | None = Field(default=None, nullable=True)
     verified: bool = Field(default=False)
+    # Changes with every change of a reviewed field, a submitted request and a decision: a decision names the version
+    # the reviewer looked at.
+    review_version: int = Field(default=0, sa_column=Column(Integer, nullable=False, server_default="0"))
     owner_type: str = Field(nullable=False)
     owner_id: str = Field(nullable=False, index=True)
     created_by: str | None = Field(default=None, nullable=True)

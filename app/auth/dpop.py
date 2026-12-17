@@ -35,6 +35,10 @@ _PRIVATE_JWK_MEMBERS = frozenset({"d", "p", "q", "dp", "dq", "qi", "oth", "k"})
 # RFC 7638 section 3.2: the required members of each key type, in lexicographic order.
 _THUMBPRINT_MEMBERS = {"EC": ("crv", "kty", "x", "y"), "RSA": ("e", "kty", "n"), "OKP": ("crv", "kty", "x")}
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+# RFC 3986 section 2.3 (unreserved) and 2.2 (reserved): characters a path keeps as they are.
+_UNRESERVED = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+_RESERVED = frozenset(":/?#[]@!$&'()*+,;=")
+_HEX = frozenset("0123456789abcdefABCDEF")
 
 
 class DPoPProofError(Exception):
@@ -64,8 +68,30 @@ def access_token_hash(token: str) -> str:
     return b64url(hashlib.sha256(token.encode("ascii")).digest())
 
 
+def normalize_path(path: str) -> str:
+    """``path`` in RFC 3986 section 6.2.2 normal form: percent-encodings in upper case, encoded unreserved characters
+    decoded, reserved delimiters kept as they are (an encoded slash stays encoded), and every other character (a space,
+    non-ASCII) percent-encoded as UTF-8."""
+    out: list[str] = []
+    index = 0
+    while index < len(path):
+        char = path[index]
+        if char == "%" and index + 2 < len(path) and path[index + 1] in _HEX and path[index + 2] in _HEX:
+            decoded = chr(int(path[index + 1 : index + 3], 16))
+            out.append(decoded if decoded in _UNRESERVED else path[index : index + 3].upper())
+            index += 3
+            continue
+        if char in _UNRESERVED or char in _RESERVED:
+            out.append(char)
+        else:
+            out.extend(f"%{byte:02X}" for byte in char.encode("utf-8"))
+        index += 1
+    return "".join(out)
+
+
 def normalize_htu(url: str) -> str:
-    """``url`` without query and fragment, scheme and host lower-cased, default port dropped (RFC 3986 6.2.2-6.2.3)."""
+    """``url`` without query and fragment, scheme and host lower-cased, default port dropped and the path in normal
+    form (RFC 9449 section 4.3; RFC 3986 section 6.2.2-6.2.3)."""
     parts = urlsplit(url.strip())
     scheme = parts.scheme.lower()
     host = (parts.hostname or "").lower()
@@ -76,7 +102,7 @@ def normalize_htu(url: str) -> str:
     except ValueError:
         port = None
     netloc = host if port is None or _DEFAULT_PORTS.get(scheme) == port else f"{host}:{port}"
-    return urlunsplit((scheme, netloc, parts.path or "/", "", ""))
+    return urlunsplit((scheme, netloc, normalize_path(parts.path) or "/", "", ""))
 
 
 def _public_key(header: dict[str, Any]) -> Any:
