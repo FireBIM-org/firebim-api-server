@@ -220,9 +220,16 @@ def record_app_user(db: Session, app: OAuthApp, user_id: str) -> bool:
         return False
     # Approval (verified) lifts the cap; an approved app back in review for new scopes keeps it lifted.
     if not app.verified:
+        # Admission is serialized per app: the app's row stays locked until the commit below, so two new users
+        # cannot both take the last place.
+        db.exec(select(OAuthApp.id).where(OAuthApp.id == app.id).with_for_update()).one()
+        if _app_user_recorded(db, app.id, user_id):
+            db.rollback()
+            return False
         cap = settings.UNAPPROVED_APP_USER_CAP
         count = db.exec(select(func.count()).select_from(OAuthAppUser).where(OAuthAppUser.app_id == app.id)).one()
         if count >= cap:
+            db.rollback()
             raise _forbidden(
                 f"This app has not been approved yet and already has its maximum of {cap} users",
                 "APP_USER_CAP_REACHED",
@@ -231,8 +238,16 @@ def record_app_user(db: Session, app: OAuthApp, user_id: str) -> bool:
     try:
         db.commit()
     except IntegrityError:
-        db.rollback()  # recorded concurrently by another request
+        db.rollback()
+        if not _app_user_recorded(db, app.id, user_id):
+            raise
+        return False  # the same user was recorded concurrently by another request
     return True
+
+
+def _app_user_recorded(db: Session, app_id: str, user_id: str) -> bool:
+    query = select(OAuthAppUser.user_id).where(OAuthAppUser.app_id == app_id, OAuthAppUser.user_id == user_id)
+    return db.exec(query).first() is not None
 
 
 def resolve_principal(db: Session, claims: dict[str, Any], *, token_scheme: str = "Bearer") -> Principal:
@@ -248,8 +263,9 @@ def resolve_principal(db: Session, claims: dict[str, Any], *, token_scheme: str 
     client_id = claims.get("azp")
     app = _registered_app(db, client_id)
     user = _find_or_provision_user(db, claims)
-    if app is not None and record_app_user(db, app, user.id):
-        # Committing expired the user; load it again before get_current_user closes the session.
+    if app is not None:
+        record_app_user(db, app, user.id)
+        # A commit or rollback there expires the user; load it before get_current_user closes the session.
         db.refresh(user)
     acr = claims.get("acr")
     return Principal(
