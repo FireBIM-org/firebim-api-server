@@ -26,6 +26,7 @@ Stack: Python 3.13 with `uv` (not pip or Poetry), PostgreSQL + Alembic, RabbitMQ
 - After any change to routes, parameters, request/response schemas or their descriptions, run `make openapi` and commit the regenerated `openapi.json` in the same PR. CI fails if regenerating changes the file.
 - `make openapi` writes the canonical form (`scripts/format_openapi.py`: 2-space indent, non-ASCII written as itself, trailing newline). The webapp keeps a byte-identical copy and checks it with the same script, so keep the two copies of that script the same.
 - Say in the PR description that the API contract changed, so the webapp can pick it up.
+- Error responses raised outside the route handlers (auth, rate limit, body limit, storage cap, app management) are added to the schema by rule in `app/core/openapi_errors.py`. Every error `code` the API sends must be in its `ERROR_CODES`, and only those; `tests/test_openapi_errors.py` scans `app/` and fails otherwise. Error bodies may carry extra fields, so add new fields rather than changing `detail` or `code`.
 
 ## Local stack
 
