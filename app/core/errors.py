@@ -14,11 +14,19 @@ logger = logging.getLogger(__name__)
 
 
 class ApiError(HTTPException):
-    """An HTTPException rendered as ``{"detail": ..., "code": ...}``."""
+    """An HTTPException rendered as ``{"detail": ..., "code": ...}``, plus any ``extra`` fields."""
 
-    def __init__(self, status_code: int, detail: str, code: str, headers: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        status_code: int,
+        detail: str,
+        code: str,
+        headers: dict[str, str] | None = None,
+        extra: dict[str, object] | None = None,
+    ) -> None:
         super().__init__(status_code=status_code, detail=detail, headers=headers)
         self.code = code
+        self.extra = extra or {}
 
 
 def payload_too_large(detail: str) -> ApiError:
@@ -26,7 +34,9 @@ def payload_too_large(detail: str) -> ApiError:
 
 
 async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
-    return JSONResponse({"detail": exc.detail, "code": exc.code}, status_code=exc.status_code, headers=exc.headers)
+    return JSONResponse(
+        {"detail": exc.detail, "code": exc.code, **exc.extra}, status_code=exc.status_code, headers=exc.headers
+    )
 
 
 def _request_id(request: Request) -> str:

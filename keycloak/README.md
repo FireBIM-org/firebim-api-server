@@ -92,6 +92,10 @@ browser cookie. Tested on 26.8.3 in headless Chrome:
   ticked.
 - **Admin scope:** a remembered session does not change it: the one-time code is still asked on every request for it.
 
+The official web client also gets the client scope `sign-in-provider`, which puts the identity provider the session
+was signed in with into its access tokens as `idp`. The API uses it to limit the age of a company sign-in (README,
+"Company sign-ins expire after a day"). No other client has it.
+
 ## Admin scope and multi-factor authentication
 
 Keycloak issues `firebim:admin` only after the one-time code, by configuration alone. The client policy

@@ -222,6 +222,35 @@ both schemes; a missing scope gets 403 with the challenge on the scheme the toke
 cannot be fetched the answer is 503 `AUTH_SERVER_UNAVAILABLE` with `Retry-After`, not 401: the token is not at fault,
 and a client should retry rather than sign the user in again.
 
+#### Company sign-ins expire after a day
+
+A user who signs in through a company's identity provider keeps a Keycloak session of up to 30 days idle, which would
+outlast their removal at the company. In tokens of the official clients (`OFFICIAL_CLIENT_IDS`), the claim `idp`
+names the identity provider the session was signed in with (client scope `sign-in-provider`), and `auth_time` gives
+when. When `idp` is a company's provider (any alias not in `SOCIAL_IDENTITY_PROVIDERS`) and the sign-in is older than
+`COMPANY_SIGN_IN_MAX_AGE_SECONDS` (default 86400; 0 = off), every authenticated route answers 401 `REAUTH_REQUIRED`,
+before any other check (`app/auth/sign_in_age.py`). A token with `idp` but no usable `auth_time` gets the same answer.
+The answer follows RFC 9470:
+
+```
+WWW-Authenticate: DPoP error="insufficient_user_authentication", error_description="A more recent sign-in through your company is required", max_age="86400"
+{"detail": "...", "code": "REAUTH_REQUIRED", "max_age": 86400}
+```
+
+A refresh does not help, because it keeps `auth_time`. The web app signs in again in a top-level page with
+`max_age=<max_age>` and `login_hint=<the user's address>` and without the admin scope. While the user is still signed
+in at the company, that passes through the company's provider with no page and keeps the Keycloak session; the old
+refresh token then also yields tokens with the new `auth_time`. Once the company has removed the user, the sign-in
+fails there. Tested on 26.8.3:
+
+- with `prompt=none`, a request with `max_age` past the limit always answers `login_required`, with or without the
+  Keycloak and company cookies;
+- a request for the admin scope with `max_age` asks for a password, which a company user does not have. Sign in again
+  first, then step up.
+
+Third-party apps, service accounts and password sign-ins are not limited, and neither are a company user's
+third-party apps, including their offline tokens.
+
 `get_current_user` (`app/auth/jwt.py`) resolves a principal (`app/auth/principal.py`) and routes check it, never raw
 claims:
 

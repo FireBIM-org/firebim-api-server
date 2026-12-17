@@ -192,6 +192,13 @@ client_scopes:
       - name: groups
         protocolMapper: oidc-group-membership-mapper
         config: {full.path: "false", claim.name: groups, access.token.claim: "true", id.token.claim: "true", userinfo.token.claim: "true", introspection.token.claim: "true"}
+  - name: sign-in-provider
+    description: The identity provider the session was signed in with (claim idp), for the official web client only (the API limits the age of a company sign-in by it)
+    attributes: {display.on.consent.screen: "false", include.in.token.scope: "false"}
+    mappers:
+      - name: identity provider
+        protocolMapper: oidc-usersessionmodel-note-mapper
+        config: {user.session.note: identity_provider, claim.name: idp, jsonType.label: String, access.token.claim: "true", id.token.claim: "false", userinfo.token.claim: "false", introspection.token.claim: "true"}
   - {name: "models:read", tier: open, consent: "Read your IFC models and IDS files", description: "Read IFC models and IDS files"}
   - {name: "models:write", tier: open, consent: "Upload, change and delete your IFC models and IDS files", description: "Upload, change and delete IFC models and IDS files"}
   - {name: "rules:read", tier: open, consent: "Read your rules, rule builder workspaces and graphs", description: "Read rules, rule builder workspaces and graphs"}
@@ -223,7 +230,7 @@ clients:
       dpop.bound.access.tokens: "true"
       firebim.verified: "true"
       firebim.kind: official
-    defaultClientScopes: [basic, acr, web-origins, profile, email, roles, groups, api.firebim.org, "models:read", "models:write", "rules:read", "rules:write", "checks:run", "ontologies:read", "ontologies:write", "demo:approved"]
+    defaultClientScopes: [basic, acr, web-origins, profile, email, roles, groups, sign-in-provider, api.firebim.org, "models:read", "models:write", "rules:read", "rules:write", "checks:run", "ontologies:read", "ontologies:write", "demo:approved"]
     optionalClientScopes: ["firebim:admin", organization]
 
   - clientId: firebim-api-admin
