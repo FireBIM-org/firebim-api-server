@@ -52,7 +52,7 @@ Stack: Python 3.13 with `uv` (not pip or Poetry), PostgreSQL + Alembic, RabbitMQ
 ## Operations-owned files
 
 These files are listed in [.github/CODEOWNERS](.github/CODEOWNERS) and need review from their owner:
-`.github/workflows/`, `.github/dependabot.yml`, `docker/`, `.dockerignore`, `k8s/`, `app/api/health.py`, `app/auth/`, `app/core/`, `scripts/generate_openai.py`, `scripts/format_openapi.py`, `alembic.ini`, `docker-compose.yml`, `Makefile`.
+`.github/workflows/`, `.github/dependabot.yml`, `docker/`, `.dockerignore`, `k8s/`, `app/api/health.py`, `app/auth/`, `app/core/`, `scripts/generate_openapi.py`, `scripts/format_openapi.py`, `alembic.ini`, `docker-compose.yml`, `Makefile`.
 
 - Change them only when the task requires it, and say so in the PR description.
 - A new environment variable or service dependency affects production: add it to `.env.example` and call it out in the PR.
