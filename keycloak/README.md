@@ -7,9 +7,27 @@ The `firebim` realm as code, for every environment: docker-compose, the local cl
 | `realm.yaml` | The realm for every environment: settings, scopes and their tiers, the official web client, the API's admin client and its permissions, flows, client policies, social sign-in |
 | `local.yaml` | Local development only: test users and the mock company identity provider. Never apply it to staging or production |
 | `provision.py` | Applies the files through the Admin REST API. Idempotent: run it again after every change |
-| `themes/firebim/` | The login theme. Mount or copy it to `/opt/keycloak/themes/firebim` |
+| `themes/firebim/` | The login theme, built into the Keycloak image |
 
 Keycloak version: 26.8.x, the stock image with no extensions.
+
+## Keycloak image
+
+`docker/keycloak/Dockerfile` builds the image every environment runs: the stock image (version in its
+`KEYCLOAK_VERSION`), the login theme, and the build options applied ahead of time: PostgreSQL, the health and metrics
+endpoints, and SAML identity providers switched off ("SAML identity providers" below). Build it from the repository
+root:
+
+```bash
+docker build -f docker/keycloak/Dockerfile -t firebim-keycloak .
+```
+
+Its default command is `start --optimized`. It needs the database (`KC_DB_URL`, `KC_DB_USERNAME`, `KC_DB_PASSWORD`),
+its public URL (`KC_HOSTNAME`) and, behind a proxy that ends TLS, `KC_HTTP_ENABLED=true` and `KC_PROXY_HEADERS`.
+`KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true` lets the API and provisioning use an internal URL while the issuer stays
+public. CI publishes it as `ghcr.io/firebim-org/firebim-api-server/keycloak`, tagged like the API image
+(`sha-<commit>`). docker-compose builds the same image and runs it with `start-dev`, with the theme mounted so changes
+show without a rebuild.
 
 ## Provisioning
 
@@ -119,8 +137,8 @@ Each company provider is therefore restricted, by configuration, to its organiza
 Every provisioning run sets all five on every identity provider linked to an organization **in the live realm**,
 including one created by hand in the admin console, from the verified domains of its organizations, and logs what it
 changed. It fails, naming the provider, for an enabled linked provider it cannot restrict: a SAML provider (these
-settings are OpenID Connect ones; SAML company providers need their own restriction and test first), or one whose
-organizations have no verified domain. A disabled provider is skipped. The provider must send `email` in its ID token
+settings are OpenID Connect ones; see "SAML identity providers" below), or one whose organizations have no verified
+domain. A disabled provider is skipped. The provider must send `email` in its ID token
 (OpenID Connect providers commonly do).
 
 `provision.py --check keycloak/realm.yaml` changes nothing and exits non-zero when a linked provider is not in the
@@ -164,6 +182,20 @@ the provider (`kc_idp_hint`):
 
 A refused user sees the message `federatedIdentityUnmatchedEssentialClaimMessage` of the login theme. The flow
 `firebim company first login` itself is safe only behind this restriction: never use it for social sign-in.
+
+### SAML identity providers
+
+The Keycloak image switches the SAML identity provider type off (`spi-identity_provider--saml--enabled=false` in its
+`keycloak.conf`, a build option). The restriction above exists only for OpenID Connect providers, and provisioning
+can only refuse a SAML provider at its next run, so until then a SAML provider created in the admin console would be
+unrestricted, open to the takeovers in the table above. With the type off, Keycloak refuses to create one ("Invalid
+identity provider id [saml]") and does not offer the type in the admin console; one created before stays in the
+database but cannot sign anyone in, and can be deleted. Verified on 26.8.3. SAML clients, where Keycloak is the
+identity provider for an application, are a separate provider type and still work; FireBIM has none. Provisioning
+still fails for an enabled SAML provider linked to an organization, as a second line.
+
+Switch the type on again only when a restriction of SAML providers to their organization's verified domains exists,
+provisioning applies it and `--check` checks it, and it passes the takeover cases above with a SAML provider.
 
 ## Login theme
 

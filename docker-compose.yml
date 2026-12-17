@@ -142,9 +142,12 @@ services:
       - "8025:8025" # Web UI
       - "1025:1025" # SMTP
 
-  # Keycloak in development mode (HTTP, no theme caching), provisioned by keycloak-provision from keycloak/.
+  # Keycloak from the production image (docker/keycloak/Dockerfile), here in development mode (HTTP, no theme caching,
+  # the theme mounted from keycloak/themes), provisioned by keycloak-provision from keycloak/.
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.3
+    build:
+      context: .
+      dockerfile: docker/keycloak/Dockerfile
     command: start-dev
     environment:
       KC_DB: postgres

@@ -68,6 +68,8 @@ all three endpoints answer within about 2.5 s even when a dependency hangs.
   `dev@firebim.test` and `bob@acme.test`. The admin pages ask for a one-time code: the admin sets up an authenticator
   app at the first one, or set `LOCAL_ADMIN_OTP_SECRET` before the first `up` for a fixed secret.
   The official web client `firebim-web` is registered for the web app at `FIREBIM_WEB_URL` (`http://localhost:3000`).
+  Keycloak runs from the image every environment uses (`docker/keycloak/Dockerfile`, in development mode here), which
+  switches SAML identity providers off; see `keycloak/README.md`.
 - RabbitMQ Management: http://localhost:15672 (`firebim` / `firebim`)
 - S3 (SeaweedFS): http://localhost:8333 (`firebim-local` / `firebim-local-secret` from `.env.example`)
 - SeaweedFS Admin UI: http://localhost:12535 and Filer UI with the stored files:

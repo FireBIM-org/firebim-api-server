@@ -29,12 +29,18 @@ jobs:
     name: Build (${{ matrix.name }})
     runs-on: ubuntu-latest
     strategy:
+      # A failed Keycloak scan must not cancel the API and worker builds, nor the other way round.
+      fail-fast: false
       matrix:
         include:
           - name: api
             dockerfile: docker/api/Dockerfile
           - name: worker
             dockerfile: docker/worker/Dockerfile
+          # Keycloak with the login theme and build options (docker/keycloak/Dockerfile). Deployments pin it by its
+          # sha-<commit> tag.
+          - name: keycloak
+            dockerfile: docker/keycloak/Dockerfile
     steps:
       - uses: actions/checkout@v7
         with:
