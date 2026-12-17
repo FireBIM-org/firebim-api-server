@@ -7,11 +7,13 @@ from sqlalchemy import event
 
 from app.api import admin as admin_api
 from app.auth import admin as admin_auth
+from app.auth.authz_server_admin import get_auth_server_admin
 from app.core.config import settings
 from app.main import app
 from app.models.models import IdsFile, IfcModel, StorageUsage, StorageUsagePrefix, StorageUsageUser, User, UserActivity
 from app.storage.reconcile import ReconcileInProgressError
 from tests.auth_helpers import admin_principal, as_principal, make_principal
+from tests.fake_keycloak import FakeKeycloak
 
 NOW = datetime.now(UTC)
 
@@ -24,7 +26,15 @@ def _reset_admin_caches():
 
 
 @pytest.fixture
-def admin_client(client, test_user):
+def keycloak():
+    fake = FakeKeycloak()
+    admin = fake.admin()
+    app.dependency_overrides[get_auth_server_admin] = lambda: admin
+    return fake
+
+
+@pytest.fixture
+def admin_client(client, test_user, keycloak):
     """The shared client as test_user with an admin session: admin group, admin scope and step-up."""
     as_principal(app, admin_principal(test_user))
     return client
@@ -284,6 +294,39 @@ def test_deactivate_and_reactivate_user(admin_client, population, session):
 
     response = admin_client.patch(f"/admin/users/{alice.id}", json={"is_active": True})
     assert response.json()["is_active"] is True
+
+
+def test_deactivation_disables_the_keycloak_account_too(admin_client, population, session, keycloak):
+    alice = population["alice"]
+    keycloak.add_user("alice", "alice@example.org", user_id=alice.subject)
+    assert admin_client.patch(f"/admin/users/{alice.id}", json={"is_active": False}).status_code == 200
+    assert keycloak.users[alice.subject]["enabled"] is False
+    assert admin_client.patch(f"/admin/users/{alice.id}", json={"is_active": True}).status_code == 200
+    assert keycloak.users[alice.subject]["enabled"] is True
+
+
+def test_an_administrators_keycloak_account_is_refused_and_nothing_changes(admin_client, population, session, keycloak):
+    alice = population["alice"]
+    keycloak.add_user("alice", "alice@example.org", user_id=alice.subject, manageable=False)
+    response = admin_client.patch(f"/admin/users/{alice.id}", json={"is_active": False})
+    assert (response.status_code, response.json()["code"]) == (409, "ADMIN_ACCOUNT")
+    assert keycloak.users[alice.subject]["enabled"] is True
+    session.expire_all()
+    assert session.get(User, alice.id).is_active is True
+
+
+def test_an_unreachable_keycloak_changes_nothing(admin_client, population, session, keycloak, monkeypatch):
+    from app.auth.authz_server_admin import AuthServerAdmin, AuthServerUnavailable
+
+    async def down(self, user_id, enabled):
+        raise AuthServerUnavailable("down")
+
+    monkeypatch.setattr(AuthServerAdmin, "set_user_enabled", down)
+    alice = population["alice"]
+    response = admin_client.patch(f"/admin/users/{alice.id}", json={"is_active": False})
+    assert (response.status_code, response.json()["code"]) == (503, "AUTH_SERVER_UNAVAILABLE")
+    session.expire_all()
+    assert session.get(User, alice.id).is_active is True
 
 
 def test_admin_cannot_deactivate_themselves(admin_client, test_user, session):

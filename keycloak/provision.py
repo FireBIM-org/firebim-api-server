@@ -587,8 +587,9 @@ def plan_company_provider(provider: dict[str, Any], domains: set[str]) -> tuple[
     A company's provider is trusted for the email it asserts, and Keycloak links an existing account with that address,
     or creates one, without checking it against the provider's organizations. The essential-claim filter refuses an ID
     token whose email is not at one of their verified domains before any account is touched, and userinfo is off
-    because Keycloak would take the email from there instead. ``problem`` says why a provider cannot be restricted;
-    ``changes`` maps each setting to its ``(current, wanted)`` values."""
+    because Keycloak would take the email from there instead. The address the user gave is passed on as login_hint, so
+    the company's sign-in page starts with it. ``problem`` says why a provider cannot be restricted; ``changes`` maps
+    each setting to its ``(current, wanted)`` values."""
     if provider.get("providerId") not in OIDC_PROVIDER_TYPES:
         return f"a {provider.get('providerId')} provider cannot be restricted to its organizations' domains", {}
     if not domains:
@@ -599,6 +600,7 @@ def plan_company_provider(provider: dict[str, Any], domains: set[str]) -> tuple[
         "claimFilterName": "email",
         "claimFilterValue": company_email_pattern(domains),
         "disableUserInfo": "true",
+        "loginHint": "true",
     }
     changes = {name: (config.get(name), value) for name, value in wanted.items() if config.get(name) != value}
     if provider.get("firstBrokerLoginFlowAlias") != COMPANY_FIRST_LOGIN_FLOW:
