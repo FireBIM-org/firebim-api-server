@@ -82,6 +82,8 @@ jobs:
             dockerfile: docker/api/Dockerfile
           - name: worker
             dockerfile: docker/worker/Dockerfile
+          - name: keycloak
+            dockerfile: docker/keycloak/Dockerfile
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
