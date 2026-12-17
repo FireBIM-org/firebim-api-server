@@ -81,6 +81,13 @@ async def approve_app(
     gaps = registry.submission_gaps(app)
     if gaps:
         raise ApiError(409, f"The approval request is incomplete: {', '.join(gaps)}", "INCOMPLETE_REQUEST")
+    local = registry.development_redirects(app)
+    if local:
+        raise ApiError(
+            409,
+            f"An approved confidential app uses HTTPS only; remove the loopback HTTP URIs first: {', '.join(local)}",
+            "LOOPBACK_REDIRECT",
+        )
     tiers = await registry.tiered_scopes(admin)
     granted = list(dict.fromkeys(payload.scopes))
     for name in granted:

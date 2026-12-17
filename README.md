@@ -309,10 +309,22 @@ capped at `UNAPPROVED_APP_USER_CAP` users. Approval adds the approval-tier scope
   - New authorizations no longer get the approval-tier scopes. Tokens already issued keep them for at most their 5
     minutes.
 - **New approval-tier scopes:** an approval-tier scope added later takes effect only after a new request and review;
-  until then an approved app keeps what was approved. First-party scopes are never assignable. Redirect URIs
-are exact (no wildcards), HTTPS or loopback HTTP (native apps, local development); web origins must be origins of
-redirect URIs, and confidential apps have none. Suspension disables the client and the API refuses its tokens at once. CORS allows
-`BACKEND_CORS_ORIGINS` plus the web origins of registered apps that are not suspended (without credentials).
+  until then an approved app keeps what was approved.
+
+First-party scopes are never assignable.
+
+**Redirect URIs** are exact (no wildcards) and use HTTPS or loopback HTTP:
+
+- Loopback HTTP serves native apps and apps under development.
+- An approved confidential app runs on a server and uses HTTPS only: approval is refused (409 `LOOPBACK_REDIRECT`)
+  while it has a loopback HTTP redirect or post-logout URI. Adding one later is a material change: the app becomes
+  unverified until it is reviewed again.
+- Public clients keep loopback HTTP, because native apps need it.
+
+Web origins must be origins of redirect URIs, and confidential apps have none.
+
+Suspension disables the client, and the API refuses its tokens at once. CORS allows `BACKEND_CORS_ORIGINS` plus the
+web origins of registered apps that are not suspended (without credentials).
 
 ### Company onboarding
 

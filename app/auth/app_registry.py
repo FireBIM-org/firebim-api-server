@@ -372,6 +372,15 @@ def note_changes(app: OAuthApp, before: dict[str, Any]) -> None:
         app.review_note = None
 
 
+def development_redirects(app: OAuthApp) -> list[str]:
+    """A confidential app's loopback HTTP redirect and post-logout URIs. They are fine while the app is developed, but
+    an approved confidential app runs on a server and uses HTTPS only; public clients (native apps) keep them."""
+    if app.client_type != "confidential":
+        return []
+    uris = [*(app.redirect_uris or []), *(app.post_logout_redirect_uris or [])]
+    return [uri for uri in uris if urlsplit(uri).scheme == "http"]
+
+
 def submission_gaps(app: OAuthApp) -> list[str]:
     """What the app's approval request lacks (empty when it is complete)."""
     required = {

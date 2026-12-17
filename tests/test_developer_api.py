@@ -728,3 +728,42 @@ def test_a_failure_between_the_organization_accounts_two_rows_leaves_nothing(
     assert session.exec(select(ServiceAccount)).all() == []
     assert session.exec(select(User).where(User.username.startswith("service-account-"))).all() == []
     assert set(keycloak.clients) == before
+
+
+SERVER_APP = {
+    "name": "Server report",
+    "client_type": "confidential",
+    "redirect_uris": ["http://localhost:5000/callback", "https://reports.example/callback"],
+    "post_logout_redirect_uris": [],
+    "scopes": ["models:read"],
+}
+
+
+def test_an_approved_confidential_app_uses_https_only(dev, test_user):
+    created = dev.post("/developer/apps", json=SERVER_APP).json()
+    pending = dev.post(f"/developer/apps/{created['id']}/approval-request", json=APPROVAL_REQUEST).json()
+    _as_admin(test_user)
+    refused = _approve(dev, pending, scopes=[])
+    assert (refused.status_code, refused.json()["code"]) == (409, "LOOPBACK_REDIRECT")
+    assert "http://localhost:5000/callback" in refused.json()["detail"]
+
+    as_principal(app, make_principal(test_user))
+    dev.patch(f"/developer/apps/{created['id']}", json={"redirect_uris": ["https://reports.example/callback"]})
+    pending = dev.post(f"/developer/apps/{created['id']}/approval-request", json=APPROVAL_REQUEST).json()
+    _as_admin(test_user)
+    approved = _approve(dev, pending, scopes=[]).json()
+    assert approved["verified"] is True
+
+    # Adding a loopback callback back is a material change.
+    as_principal(app, make_principal(test_user))
+    uris = ["https://reports.example/callback", "http://127.0.0.1:5000/callback"]
+    body = dev.patch(f"/developer/apps/{created['id']}", json={"redirect_uris": uris}).json()
+    assert (body["status"], body["verified"]) == ("unapproved", False)
+
+
+def test_a_public_app_keeps_its_loopback_callback_when_approved(dev, test_user):
+    native = {**SPA, "redirect_uris": ["http://127.0.0.1:8400/callback"], "web_origins": [], "scopes": ["models:read"]}
+    created = dev.post("/developer/apps", json=native).json()
+    pending = dev.post(f"/developer/apps/{created['id']}/approval-request", json=APPROVAL_REQUEST).json()
+    _as_admin(test_user)
+    assert _approve(dev, pending, scopes=[]).status_code == 200
