@@ -28,7 +28,8 @@ from starlette.concurrency import run_in_threadpool
 from app.auth.activity import record_user_activity
 from app.auth.dpop import PROOF_ALGORITHMS, DPoPProofError, verify_dpop_proof
 from app.auth.oidc import decode_access_token, get_jwks_client
-from app.auth.principal import Principal, resolve_principal
+from app.auth.owner_status import require_enabled_owner
+from app.auth.principal import Principal, PrincipalKind, resolve_principal
 from app.core.config import settings
 from app.core.errors import ApiError
 from app.models.database import get_db
@@ -174,6 +175,8 @@ async def get_current_user(
     """Authenticate the request, store its Principal on ``request.state.principal`` and return its local user."""
     claims, scheme = await verify_request_token(request)
     principal = resolve_principal(db, claims, token_scheme=scheme)
+    if principal.kind is PrincipalKind.PERSONAL_SERVICE_ACCOUNT:
+        await require_enabled_owner(principal.user)
     request.state.principal = principal
     user = principal.user
     # Return the connection to the pool now. A session holds its connection from the first query until it closes,

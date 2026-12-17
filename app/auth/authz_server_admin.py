@@ -520,6 +520,13 @@ class AuthServerAdmin:
         """The user's full representation."""
         return (await self._request("GET", f"/users/{quote(user_id, safe='')}")).json()
 
+    async def set_user_enabled(self, user_id: str, enabled: bool) -> None:
+        """Enable or disable the user's account (a disabled one cannot sign in or refresh tokens)."""
+        path = f"/users/{quote(user_id, safe='')}"
+        user = (await self._request("GET", path)).json()
+        if user.get("enabled") != enabled:
+            await self._request("PUT", path, json_body={**user, "enabled": enabled})
+
     async def set_user_names(self, user: dict[str, Any], *, first_name: str | None, last_name: str | None) -> None:
         """Set the names of ``user`` (its full representation, from get_user); an empty one is left as it is."""
         names = {key: value for key, value in (("firstName", first_name), ("lastName", last_name)) if value}

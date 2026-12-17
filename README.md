@@ -228,7 +228,7 @@ claims:
 | Principal | Recognised by | Acts on | Refused when |
 | --- | --- | --- | --- |
 | `user` | `users.subject` = token `sub` (created on first use) | their own data | the client (`azp`) is a suspended or unregistered third-party app (`CLIENT_SUSPENDED`, `UNREGISTERED_CLIENT`), or an unapproved app is at its user cap (`APP_USER_CAP_REACHED`) |
-| `personal_service_account` | `service_accounts.subject` = token `sub` | its owner's data and permissions | suspended, or the owner is inactive (`OWNER_INACTIVE`) |
+| `personal_service_account` | `service_accounts.subject` = token `sub` | its owner's data and permissions | suspended, or the owner is inactive in the API or disabled in Keycloak (`OWNER_INACTIVE`; checked through the Admin REST API, remembered for 60 seconds, 503 `AUTH_SERVER_UNAVAILABLE` when Keycloak cannot be asked) |
 | `organization_service_account` | `service_accounts.subject` = token `sub` | its own user row; only roles assigned to it | suspended |
 
 A client-credentials token (it carries `client_id`) whose subject is not a registered service account is refused
@@ -442,7 +442,7 @@ before ever running `alembic upgrade` there.
 | `GET /admin/overview` | User counts (total, active, new in 7/30 days, seen in 7 days), IFC/IDS counts by processing state, `StorageSummary` |
 | `GET /admin/users?search=&limit=50&offset=0&sort=created_at\|last_seen_at\|storage_bytes\|username&order=desc\|asc` | `{items: AdminUser[], total}`; `search` matches username or email (case-insensitive), `limit` ≤ 200 |
 | `GET /admin/users/{user_id}` | `AdminUserDetail`: the user, their 10 newest IFC models and IDS files, and a live per-prefix listing of their objects (at most 200 prefixes or 15 s; `storage_by_prefix_complete` is false when it stopped early) |
-| `PATCH /admin/users/{user_id}` `{"is_active": bool}` | `AdminUser`; deactivating yourself is 400 `CANNOT_DEACTIVATE_SELF` |
+| `PATCH /admin/users/{user_id}` `{"is_active": bool}` | `AdminUser`. The one offboarding action: also disables (or enables) the Keycloak account, so the user cannot sign in, and their personal service accounts stop. Deactivating yourself is 400 `CANNOT_DEACTIVATE_SELF`; an administrator's account, which the API may not change in Keycloak, is 409 `ADMIN_ACCOUNT` until they are removed from `ADMIN_GROUP` there |
 | `GET /admin/storage?top=10` | `StorageSummary` plus `top_users` |
 | `POST /admin/storage/reconcile` | Reconciles synchronously and returns `StorageSummary` (409 `RECONCILE_IN_PROGRESS`, 502 `RECONCILE_FAILED`); rate limited as an expensive route. A large bucket can take longer than the webapp proxy waits (120 s): the reconcile still finishes, and until then a retry answers 409. Prefer `python -m app.storage.reconcile` or the CronJob for big buckets |
 | `GET /admin/system` | Build info, environment, database/S3/Celery/authorization server checks and the configured limits |
