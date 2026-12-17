@@ -11785,6 +11785,17 @@
               }
             ],
             "title": "Updated At"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
           }
         },
         "type": "object",
@@ -11921,6 +11932,17 @@
             "type": "string",
             "title": "Status"
           },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
           "task_id": {
             "anyOf": [
               {
@@ -11973,6 +11995,17 @@
           "status": {
             "type": "string",
             "title": "Status"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
           }
         },
         "type": "object",

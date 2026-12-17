@@ -13,6 +13,8 @@ class IdsFileSummary(BaseModel):
     created_at: datetime
     # set on the first change after the upload
     updated_at: datetime | None = None
+    # bytes of the uploaded file; null for files uploaded before sizes were stored
+    size_bytes: int | None = None
 
 
 class IdsFileUploadResponse(BaseModel):

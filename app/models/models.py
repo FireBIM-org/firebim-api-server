@@ -34,6 +34,9 @@ class IfcModel(SQLModel, table=True):
     task_id: str | None = Field(nullable=True)
     result_key: str | None = Field(nullable=True)
     processing_status: str = Field(default="pending", nullable=False)
+    # bytes of the uploaded file; null for files uploaded before sizes were stored and not yet backfilled
+    # (scripts/backfill_file_sizes.py)
+    size_bytes: int | None = Field(default=None, sa_column=Column(BigInteger, nullable=True))
     created_at: datetime = Field(
         sa_column=Column(DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False)
     )
@@ -47,6 +50,9 @@ class IdsFile(SQLModel, table=True):
     filename: str = Field(nullable=False)
     s3_key: str = Field(nullable=False)
     user_id: str = Field(nullable=False)
+    # bytes of the uploaded file; null for files uploaded before sizes were stored and not yet backfilled
+    # (scripts/backfill_file_sizes.py)
+    size_bytes: int | None = Field(default=None, sa_column=Column(BigInteger, nullable=True))
     created_at: datetime = Field(
         sa_column=Column(DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False)
     )
