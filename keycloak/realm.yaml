@@ -18,7 +18,7 @@ realm:
   duplicateEmailsAllowed: false
   verifyEmail: true
   resetPasswordAllowed: true
-  rememberMe: false
+  rememberMe: true
   editUsernameAllowed: false
   bruteForceProtected: true
   permanentLockout: false

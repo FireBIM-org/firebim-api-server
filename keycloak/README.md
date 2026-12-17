@@ -75,6 +75,23 @@ admin permissions and the client policies. A user's password is set only when pr
 | `LOCAL_ADMIN_OTP_SECRET` | no | A fixed TOTP secret (raw text) for the admin, for scripts; without it the admin enrols an authenticator app at the first step-up |
 | `MOCK_IDP_URL`, `MOCK_IDP_INTERNAL_URL`, `MOCK_IDP_CLIENT_ID`, `MOCK_IDP_CLIENT_SECRET` | no | The mock company identity provider (a Dex issuer) and organization `acme` with domain `acme.test`; created only when `MOCK_IDP_URL` is set |
 
+## Sessions
+
+Access tokens last 5 minutes. A sign-in session lasts 30 days from its last use and at most 60 days; refresh tokens
+live within it, so `refresh_expires_in` is 30 days. "Remember me" is offered on the address page, and the
+remember-me lifetimes are left unset, so a remembered session has the same 30/60 days. What it changes is the
+browser cookie. Tested on 26.8.3 in headless Chrome:
+
+- **Ticked:** `KEYCLOAK_IDENTITY` lasts 60 days, so a browser restart keeps the sign-in (`prompt=none` still returns a
+  code). `KEYCLOAK_REMEMBER_ME`, lasting 365 days, keeps the address to fill in the address page next time.
+- **Not ticked:** `KEYCLOAK_IDENTITY` is a session cookie, and after a browser restart `prompt=none` answers
+  `login_required`.
+- **Company users:** they see the box only when they type their address on Keycloak's page. A request with
+  `login_hint` goes straight to the company's provider and shows no box. The choice is kept from the second company
+  sign-in on. The first one, which creates or links the account, ends with a session cookie even when the box was
+  ticked.
+- **Admin scope:** a remembered session does not change it: the one-time code is still asked on every request for it.
+
 ## Admin scope and multi-factor authentication
 
 Keycloak issues `firebim:admin` only after the one-time code, by configuration alone. The client policy
