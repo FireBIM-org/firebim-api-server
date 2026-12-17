@@ -321,15 +321,34 @@ none. Accounts with an unverified address and administrators' accounts are repor
 Run the Alembic migrations first (`uv run alembic upgrade head`): `7c1e4f2a9b10` adds `users.subject`, which
 `create_all` at startup does not add to an existing `users` table. A deployed database without an `alembic_version` table needs
 `uv run alembic stamp d9553d63ba7d` before `uv run alembic upgrade head`. Then, with an Authentik export (a JSON list
-of `{username, email, is_active, is_admin, name}`, where `name` is Authentik's full name, optional, a string or null):
+of `{username, email, is_active, is_admin, name, authentik_sub}`; `name` is Authentik's full name and `authentik_sub`
+the subject Authentik put in tokens, both optional, a string or null):
 
 ```bash
 uv run python scripts/migrate_authentik_users.py export.json --dry-run
 uv run python scripts/migrate_authentik_users.py export.json
 ```
 
-It creates each user in Keycloak without a password (or reuses the existing one), adds admins to `ADMIN_GROUP`, sets
-`users.subject` matched by username, and prints the users to email with the "Forgot password" instructions.
+It first plans every user and writes nothing, in Keycloak or the database, while the plan has a conflict; the run then
+exits 1 and lists the conflicts:
+
+- The API's user is the row with the export's `authentik_sub` (`users.authentik_sub`), or without one the row with its
+  username.
+- Its Keycloak account is the one the row is already linked to (from an earlier run). Otherwise it is an account whose
+  username or address matches, reused only if it has the same address, verified, and no other API user is linked to
+  it. Otherwise a new account is created.
+- Conflicts:
+  - a match with another or an unverified address;
+  - matches of two different accounts;
+  - an API user linked to another account;
+  - two export rows on one account or one API user;
+  - duplicates in the export.
+- Settle each conflict by fixing the export or Keycloak, or in a resolutions file passed as `--resolutions`: a JSON
+  object from export username to the Keycloak user id to link, or `"skip"`. Later runs with the same file honour it.
+
+With a clean plan, it creates each user in Keycloak without a password, or reuses the planned account, and adds active
+admins to `ADMIN_GROUP` (an inactive one gets no admin rights). It sets `users.subject` and prints the users to email
+with the "Forgot password" instructions. A rerun after a complete or partial run changes nothing already done.
 It sets the first and last name from `name`, split at the last space as Keycloak splits a single name from an
 identity provider (`Maria dos Santos`: first name `Maria dos`, last name `Santos`); a one-word name is the first name
 only. A reused account gets the names only if it has neither, so a name already in Keycloak is never overwritten.
@@ -342,8 +361,8 @@ account before that. What a moved user sees (tested on 26.8.3): "Forgot password
 its link opens "Update password", and after it they are signed in. The realm's user profile requires a first and a
 last name, so a user without both is shown "Update account information" after the new password, with any first name
 already filled in. A user with a full name sees no such page. The summary lists the users without a last name.
-Accounts the script reuses keep their state: one with an unverified address is first asked to verify it, a second
-mail, before "Update password".
+Reused accounts keep their state. One reused through the resolutions file with an unverified address is first asked
+to verify it, which is a second mail, before "Update password".
 
 In a cluster, run both steps as Kubernetes Jobs from the API image, which carries the script, with the API's
 environment, that client's credentials and the export mounted (for example at `/export`):
