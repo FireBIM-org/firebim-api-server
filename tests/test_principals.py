@@ -7,6 +7,7 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
+from app.auth import owner_status
 from app.auth.jwt import get_current_principal
 from app.auth.principal import Principal, PrincipalKind
 from app.core.config import settings
@@ -14,6 +15,19 @@ from app.core.errors import install_error_handlers
 from app.models.database import get_db
 from app.models.models import OAuthApp, OAuthAppUser, ServiceAccount, User
 from tests.auth_helpers import issue_token, use_real_auth
+from tests.fake_keycloak import FakeKeycloak
+
+
+@pytest.fixture(autouse=True)
+def keycloak(monkeypatch, test_user):
+    """Keycloak as personal service accounts' owner checks see it: test_user's account is enabled."""
+    fake = FakeKeycloak()
+    fake.add_user("testuser", "test@example.org", user_id=test_user.subject)
+    admin = fake.admin()
+    monkeypatch.setattr(owner_status, "get_auth_server_admin", lambda: admin)
+    owner_status.forget_owner_status()
+    yield fake
+    owner_status.forget_owner_status()
 
 
 @pytest.fixture
@@ -215,6 +229,44 @@ def test_personal_service_account_of_an_inactive_owner_is_refused(real_auth, see
     response = _call(real_auth, **_sa_claims())
     assert response.status_code == 403
     assert response.json()["code"] == "OWNER_INACTIVE"
+
+
+def test_personal_service_account_stops_when_the_owner_is_disabled_in_keycloak(
+    real_auth, seen, session, test_user, keycloak, monkeypatch
+):
+    _service_account(session, owner_id=test_user.id)
+    issued_before = issue_token(**_sa_claims())
+    assert _call(real_auth, **_sa_claims()).status_code == 200
+    keycloak.users[test_user.subject]["enabled"] = False  # disabled in Keycloak only
+    clock = owner_status.time.monotonic() + owner_status.OWNER_STATUS_CACHE_SECONDS + 1
+    monkeypatch.setattr(owner_status.time, "monotonic", lambda: clock)
+    for response in (
+        real_auth.get("/__principal", headers={"Authorization": f"Bearer {issued_before}"}),
+        _call(real_auth, **_sa_claims()),  # a token requested after the disable
+    ):
+        assert (response.status_code, response.json()["code"]) == (403, "OWNER_INACTIVE")
+
+
+def test_personal_service_account_fails_closed_when_keycloak_is_unreachable(
+    real_auth, seen, session, test_user, monkeypatch
+):
+    from app.auth.authz_server_admin import AuthServerUnavailable
+
+    class Down:
+        async def get_user(self, user_id):
+            raise AuthServerUnavailable("down")
+
+    monkeypatch.setattr(owner_status, "get_auth_server_admin", lambda: Down())
+    _service_account(session, owner_id=test_user.id)
+    response = _call(real_auth, **_sa_claims())
+    assert (response.status_code, response.json()["code"]) == (503, "AUTH_SERVER_UNAVAILABLE")
+    assert response.headers["retry-after"] == "10"
+
+
+def test_organization_service_account_needs_no_owner_check(real_auth, seen, session, monkeypatch):
+    monkeypatch.setattr(owner_status, "get_auth_server_admin", lambda: None)  # never asked
+    _service_account(session, owner_type="organization", owner_id="org-1")
+    assert _call(real_auth, **_sa_claims()).status_code == 200
 
 
 def test_organization_service_account_owns_data_through_its_own_user(real_auth, seen, session):
