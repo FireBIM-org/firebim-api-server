@@ -21,6 +21,15 @@ from sqlmodel import Session
 from app.api.build_info import current_build_info
 from app.api.health import dependency_checks
 from app.auth.admin import known_admin_status, require_admin
+from app.auth.authz_server_admin import (
+    AuthServerAdmin,
+    AuthServerError,
+    AuthServerForbidden,
+    AuthServerNotFound,
+    api_error,
+    get_auth_server_admin,
+)
+from app.auth.owner_status import forget_owner_status
 from app.core import s3 as core_s3
 from app.core.config import settings
 from app.core.errors import ApiError
@@ -233,18 +242,38 @@ def get_user(user_id: str, db: Session = Depends(get_db)) -> AdminUserDetail:
 
 
 @router.patch("/users/{user_id}", response_model=AdminUser)
-def update_user(
+async def update_user(
     user_id: str,
     body: AdminUserUpdate,
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin),
+    auth_server: AuthServerAdmin = Depends(get_auth_server_admin),
 ) -> AdminUser:
-    """Activate or deactivate a user. A deactivated user gets 400 "Inactive user" on every authenticated route."""
+    """Activate or deactivate a user: the one offboarding action. A deactivated user gets 400 "Inactive user" on every
+    authenticated route, their personal service accounts are refused, and their Keycloak account is disabled, so they
+    cannot sign in or refresh tokens; re-activation enables it again. Keycloak is changed first, so a failure there
+    changes nothing. An administrator's Keycloak account is out of the API's reach: 409 ADMIN_ACCOUNT until a realm
+    administrator has removed them from the admin group in Keycloak."""
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
     if user.id == admin.id and not body.is_active:
         raise ApiError(400, "Admins cannot deactivate themselves", "CANNOT_DEACTIVATE_SELF")
+    if user.subject:
+        try:
+            await auth_server.set_user_enabled(user.subject, body.is_active)
+        except AuthServerNotFound:
+            pass  # no Keycloak account (left over from Authentik): only the API's user to change
+        except AuthServerForbidden:
+            raise ApiError(
+                409,
+                f"This is an administrator's account, which the API may not change in Keycloak. Remove them from "
+                f"{settings.ADMIN_GROUP} in Keycloak's admin console first, or disable them there.",
+                "ADMIN_ACCOUNT",
+            ) from None
+        except AuthServerError as exc:
+            raise api_error(exc) from exc
+        forget_owner_status(user.subject)
     if user.is_active != body.is_active:
         user.is_active = body.is_active
         db.add(user)

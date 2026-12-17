@@ -61,6 +61,7 @@ def app_response(app: OAuthApp, user_count: int) -> App:
         approved_scopes=list(app.approved_scopes or []),
         status=app.status,
         verified=app.verified,
+        review_version=app.review_version,
         user_count=user_count,
         user_cap=None if app.verified else settings.UNAPPROVED_APP_USER_CAP,
         owner_type=app.owner_type,
@@ -210,9 +211,11 @@ async def create_app(
         owner_type=owner_type,
         owner_id=owner_id,
         created_by=principal.user.id,
-        homepage_url=payload.homepage_url,
-        privacy_policy_url=payload.privacy_policy_url,
-        logo_url=payload.logo_url,
+        homepage_url=registry.check_optional_url(payload.homepage_url, registry.APP_URL_FIELDS["homepage_url"]),
+        privacy_policy_url=registry.check_optional_url(
+            payload.privacy_policy_url, registry.APP_URL_FIELDS["privacy_policy_url"]
+        ),
+        logo_url=registry.check_optional_url(payload.logo_url, registry.APP_URL_FIELDS["logo_url"]),
         support_contact=payload.support_contact,
         created_at=registry.now(),
     )
@@ -261,11 +264,14 @@ async def update_app(
     db: Session = Depends(get_db),
     admin: AuthServerAdmin = Depends(get_auth_server_admin),
 ) -> App:
-    """Change an app. Asking for approval-tier scopes beyond those approved sends an approved app back to review;
-    until then it keeps the scopes it was approved for."""
+    """Change an app. A change of where users are sent or what they are shown (name, logo, homepage, privacy policy,
+    redirect, post-logout or web origin URIs) makes a verified app unverified until it is reviewed again: the warning
+    and the user cap return and its approval-tier scopes stop. An approval-tier scope beyond those approved takes
+    effect only after an approval request and a review. Every change of a reviewed field changes review_version."""
     app = await _load_app(db, admin, principal, app_id)
     if app.status == registry.SUSPENDED:
         raise ApiError(409, "A suspended app cannot be changed", "APP_SUSPENDED")
+    before = registry.reviewed_values(app)
     changes = payload.model_dump(exclude_unset=True)
     if "name" in changes and changes["name"] is not None:
         app.name = registry.check_app_name(changes["name"], principal)
@@ -278,16 +284,16 @@ async def update_app(
         )
         app.redirect_uris, app.web_origins, app.post_logout_redirect_uris = redirects, origins, logouts
         app.device_flow = device_flow
-    for name in ("description", "homepage_url", "privacy_policy_url", "logo_url", "support_contact"):
+    for name in ("description", "support_contact"):
         if name in changes:
             setattr(app, name, changes[name])
+    for name, what in registry.APP_URL_FIELDS.items():
+        if name in changes:
+            setattr(app, name, registry.check_optional_url(changes[name], what))
     tiers = await registry.tiered_scopes(admin)
     if changes.get("scopes") is not None:
         app.scopes = registry.check_requested_scopes(changes["scopes"], tiers, allow_approval=True)
-        wanted_approval = {name for name in app.scopes if tiers[name].tier == registry.APPROVAL}
-        if wanted_approval - set(app.approved_scopes or []) and app.status == registry.APPROVED:
-            app.status = registry.PENDING
-            app.review_note = None
+    registry.note_changes(app, before)
     app.updated_at = registry.now()
     await registry.call(admin.update_client(app.server_client_id, registry.app_client_spec(app)))
     await registry.sync_app_scopes(admin, app, tiers)
@@ -336,31 +342,40 @@ async def request_approval(
     db: Session = Depends(get_db),
     admin: AuthServerAdmin = Depends(get_auth_server_admin),
 ) -> App:
-    """Ask for review. Each approval-tier scope the app asks for needs a one-sentence justification."""
+    """Ask for review. Each approval-tier scope the app asks for needs a one-sentence justification, unless one was
+    given in an earlier request. An approved app asks again for approval-tier scopes added since."""
     app = await _load_app(db, admin, principal, app_id)
     if app.status == registry.SUSPENDED:
         raise ApiError(409, "A suspended app cannot ask for approval", "APP_SUSPENDED")
-    if app.status == registry.APPROVED:
-        raise ApiError(409, "The app is approved; ask for more scopes to start a new review", "ALREADY_APPROVED")
     tiers = await registry.tiered_scopes(admin)
-    needing = sorted(
-        name
-        for name in app.scopes or []
-        if name in tiers and tiers[name].tier == registry.APPROVAL and name not in (app.approved_scopes or [])
-    )
-    missing = [name for name in needing if not (payload.scope_justifications.get(name) or "").strip()]
+    approval_scopes = [name for name in app.scopes or [] if name in tiers and tiers[name].tier == registry.APPROVAL]
+    approved = set(app.approved_scopes or []) if app.verified else set()
+    if app.status == registry.APPROVED and not set(approval_scopes) - approved:
+        raise ApiError(409, "The app is approved; ask for more scopes to start a new review", "ALREADY_APPROVED")
+    earlier = dict(app.scope_justifications or {})
+    needing = sorted(name for name in approval_scopes if name not in approved)
+    missing = [
+        name for name in needing if not (payload.scope_justifications.get(name) or "").strip() and not earlier.get(name)
+    ]
     if missing:
         raise ApiError(422, f"Justify each scope that needs approval: {', '.join(missing)}", "JUSTIFICATION_REQUIRED")
-    app.homepage_url = registry.check_uri(payload.homepage_url, allow_loopback_http=False, what="Homepage URL")
+    app.homepage_url = registry.check_uri(
+        payload.homepage_url, allow_loopback_http=False, what=registry.APP_URL_FIELDS["homepage_url"]
+    )
     app.privacy_policy_url = registry.check_uri(
-        payload.privacy_policy_url, allow_loopback_http=False, what="Privacy policy URL"
+        payload.privacy_policy_url, allow_loopback_http=False, what=registry.APP_URL_FIELDS["privacy_policy_url"]
     )
     app.support_contact = payload.support_contact
     app.security_contact = payload.security_contact
-    app.scope_justifications = {name: payload.scope_justifications[name].strip() for name in needing}
+    app.scope_justifications = {
+        name: (payload.scope_justifications.get(name) or "").strip() or earlier[name]
+        for name in approval_scopes
+        if (payload.scope_justifications.get(name) or "").strip() or earlier.get(name)
+    }
     app.terms_accepted_at = registry.now()
     app.status = registry.PENDING
     app.review_note = None
+    app.review_version += 1
     app.updated_at = registry.now()
     await registry.call(admin.update_client(app.server_client_id, registry.app_client_spec(app)))
     db.add(app)
@@ -435,11 +450,11 @@ async def create_service_account(
         if payload.auth_method == "client_secret":
             secret = await registry.call(admin.get_client_secret(account.server_client_id))
         db.add(account)
+        if owner_type == "organization":
+            # The account and its own local user are committed together, or neither is.
+            provision_service_account_user(db, account, commit=False)
         db.commit()
         db.refresh(account)
-        if owner_type == "organization":
-            provision_service_account_user(db, account)
-            db.refresh(account)
     except Exception:
         db.rollback()
         logger.warning("Creating service account %s failed; deleting its client again", account.client_id)

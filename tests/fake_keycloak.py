@@ -269,6 +269,8 @@ class FakeKeycloak:
             user = self.users.get(match.group(1))
             return httpx.Response(200, json=user) if user else httpx.Response(404)
         if match and method == "PUT":
+            if not self.users.get(match.group(1), {}).get("access", {}).get("manage", True):
+                return httpx.Response(403, json={"error": "HTTP 403 Forbidden"})
             self.users[match.group(1)] = {**copy.deepcopy(body), "id": match.group(1)}
             return httpx.Response(204)
         if path == "/groups" and method == "GET":
