@@ -74,19 +74,15 @@ def test_invalid_tokens_are_refused(real_auth, claims):
 
 
 @pytest.mark.parametrize(
-    ("claims", "status"),
-    [
-        ({"iat": int(time.time()) + 5}, 200),
-        ({"nbf": int(time.time()) + 5}, 200),
-        ({"exp": int(time.time()) - 5}, 200),
-        ({"iat": int(time.time()) + 60}, 401),
-        ({"exp": int(time.time()) - 60}, 401),
-    ],
+    ("claim", "offset", "status"),
+    [("iat", 5, 200), ("nbf", 5, 200), ("exp", -5, 200), ("iat", 60, 401), ("exp", -60, 401)],
     ids=["iat-ahead", "nbf-ahead", "just-expired", "iat-far-ahead", "long-expired"],
 )
-def test_clock_skew_leeway(real_auth, claims, status):
-    # A few seconds' difference between the authorization server's clock and the API's is tolerated, no more.
-    assert real_auth.get("/users/me", headers=_bearer(issue_token(**claims))).status_code == status
+def test_clock_skew_leeway(real_auth, claim, offset, status):
+    # A few seconds' difference between the authorization server's clock and the API's is tolerated, no more. The
+    # time is taken here, not when the cases are collected, which can be many seconds earlier.
+    token = issue_token(**{claim: int(time.time()) + offset})
+    assert real_auth.get("/users/me", headers=_bearer(token)).status_code == status
 
 
 def test_unreachable_signing_keys_are_503_not_an_invalid_token(real_auth, monkeypatch):
@@ -183,8 +179,8 @@ def _assert_invalid_proof(response):
         {"method": "POST"},
         {"ath": "not-the-hash"},
         {"ath": None},
-        {"iat": int(time.time()) - 600},
-        {"iat": int(time.time()) + 600},
+        {"iat_offset": -600},
+        {"iat_offset": 600},
         {"jti": None},
         {"htm": None},
     ],
@@ -195,6 +191,8 @@ def test_invalid_dpop_proofs_are_refused(real_auth, proof_claims):
     token = issue_token(cnf={"jkt": key.jkt})
     url = proof_claims.pop("url", ME)
     method = proof_claims.pop("method", "GET")
+    if "iat_offset" in proof_claims:
+        proof_claims["iat"] = int(time.time()) + proof_claims.pop("iat_offset")
     proof = key.proof(method, url, token, **proof_claims)
     response = real_auth.get("/users/me", headers={"Authorization": f"DPoP {token}", "DPoP": proof})
     _assert_invalid_proof(response)

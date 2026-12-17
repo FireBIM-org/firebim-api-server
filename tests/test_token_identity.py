@@ -59,20 +59,21 @@ def test_valid_token_returns_its_subject():
     assert token_identity.verify_subject_sync(_token(), jwks_client=FakeJwksClient()) == "user-1"
 
 
+# Tokens are made when the test runs, not when the cases are collected: collected ones would be stale by then.
 @pytest.mark.parametrize(
-    "token",
+    "make_token",
     [
-        "not-a-jwt",
-        _token(key=OTHER_KEY),  # signed by a key the issuer does not publish
-        _token(kid="unknown"),
-        _token(exp=int(time.time()) - 10),
-        _token(iss="https://evil.example.org/"),
-        _token(sub=None),
-        _token(aud="another-api"),
-        _token(aud=None),
-        _token(iat=None),
-        _token(typ="ID"),
-        _token(key="a-shared-secret-long-enough-for-hmac-sha256", algorithm="HS256"),
+        lambda: "not-a-jwt",
+        lambda: _token(key=OTHER_KEY),  # signed by a key the issuer does not publish
+        lambda: _token(kid="unknown"),
+        lambda: _token(exp=int(time.time()) - 60),  # beyond the clock-skew leeway
+        lambda: _token(iss="https://evil.example.org/"),
+        lambda: _token(sub=None),
+        lambda: _token(aud="another-api"),
+        lambda: _token(aud=None),
+        lambda: _token(iat=None),
+        lambda: _token(typ="ID"),
+        lambda: _token(key="a-shared-secret-long-enough-for-hmac-sha256", algorithm="HS256"),
     ],
     ids=[
         "garbage",
@@ -88,8 +89,8 @@ def test_valid_token_returns_its_subject():
         "symmetric-alg",
     ],
 )
-def test_invalid_tokens_have_no_subject(token):
-    assert token_identity.verify_subject_sync(token, jwks_client=FakeJwksClient()) is None
+def test_invalid_tokens_have_no_subject(make_token):
+    assert token_identity.verify_subject_sync(make_token(), jwks_client=FakeJwksClient()) is None
 
 
 def test_unknown_kid_does_not_force_a_jwks_refetch():
