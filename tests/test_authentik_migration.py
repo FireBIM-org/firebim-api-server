@@ -63,7 +63,8 @@ def test_migration_dry_run_writes_nothing(keycloak, session, api_users):
 
 
 def test_migration_creates_users_links_subjects_and_is_idempotent(keycloak, session, api_users, capsys):
-    keycloak.add_user("jonas.lund", "jonas.lund@firebim.test", user_id="kc-jonas")  # already in Keycloak
+    # Already in Keycloak, with an address not verified yet.
+    keycloak.add_user("jonas.lund", "jonas.lund@firebim.test", user_id="kc-jonas", email_verified=False)
     users = migration.load_export(EXAMPLE_EXPORT)
     admin = keycloak.admin()
     summary = _run(migration.migrate(users, admin, session, dry_run=False))
@@ -79,6 +80,9 @@ def test_migration_creates_users_links_subjects_and_is_idempotent(keycloak, sess
     # jonas.lund already had an account without names: it gets the export's one-word name as its first name.
     assert by_name["jonas.lund"]["firstName"] == "Jonas" and "lastName" not in by_name["jonas.lund"]
     assert "credentials" not in by_name["ingrid.holm"]  # no password: they use "Forgot password"
+    # Created accounts with an address count as verified, so the reset mail is the only mail; a reused one is unchanged.
+    assert all(by_name[name]["emailVerified"] is True for name in ("ingrid.holm", "maria.santos", "olaf.berg"))
+    assert by_name["jonas.lund"]["emailVerified"] is False
     assert keycloak.group_members["group-admins"] == {by_name["ingrid.holm"]["id"]}
     # The admin sets up a one-time code at the first sign-in; the admin pages refuse an account without one.
     assert by_name["ingrid.holm"]["requiredActions"] == ["CONFIGURE_TOTP"]
@@ -136,6 +140,14 @@ def test_migration_never_overwrites_a_name_and_fills_in_a_missing_one(keycloak, 
     assert summary.no_last_name == []
     assert "firstName" not in keycloak.users[named] and keycloak.users[named]["lastName"] == "Holm-Berg"
     assert (keycloak.users[unnamed]["firstName"], keycloak.users[unnamed]["lastName"]) == ("Jonas", "Lund")
+
+
+def test_an_account_without_an_address_is_not_verified(keycloak, session):
+    users = [migration.ExportedUser("no.mail", None, True, False)]
+    summary = _run(migration.migrate(users, keycloak.admin(), session, dry_run=False))
+    assert summary.created == ["no.mail"]
+    created = next(user for user in keycloak.users.values() if user["username"] == "no.mail")
+    assert created["emailVerified"] is False and "email" not in created
 
 
 def test_migration_reuses_a_keycloak_user_found_by_email(keycloak, session, api_users):

@@ -6,8 +6,9 @@
 The export is a JSON list of ``{"username", "email", "is_active", "is_admin", "name"}`` (step 2); ``name``, Authentik's
 full name, is optional and may be null. For each user the script
 
-- creates the user in Keycloak through the admin API, enabled as in Authentik and without a password, or reuses the
-  Keycloak user that already has this username (or email), so running it again changes nothing (step 3);
+- creates the user in Keycloak through the admin API, enabled as in Authentik, without a password and with its address
+  marked verified (the "Forgot password" mail proves it), or reuses the Keycloak user that already has this username
+  (or email) as it is, so running it again changes nothing (step 3);
 - sets the first and last name from ``name``, split at the last space as Keycloak splits a single name from an
   identity provider; one word is the first name only. A reused user gets them only if it has neither name yet;
 - adds admins to ADMIN_GROUP, which reaches the API in the ``groups`` claim, and has them set up a one-time code at

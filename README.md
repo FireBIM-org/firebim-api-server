@@ -337,11 +337,13 @@ only. A reused account gets the names only if it has neither, so a name already 
 the credentials of a temporary client that has `realm-admin` (`AUTH_SERVER_ADMIN_CLIENT_ID`/`_SECRET`): the API's own
 admin client may not add anyone to `ADMIN_GROUP`.
 
-What a moved user sees (tested on 26.8.3): "Forgot password" sends the reset mail; its link first asks them to verify
-their address, which sends a second mail, because migrated accounts start with an unverified address; that link
-leads to "Update password", and after it they are signed in. The realm's user profile requires a first and a last
-name, so a user without both is shown "Update account information" after the new password, with any first name
+Accounts it creates have their address marked verified: the reset mail proves it, and nobody can sign in to the
+account before that. What a moved user sees (tested on 26.8.3): "Forgot password" sends one mail, "Reset password";
+its link opens "Update password", and after it they are signed in. The realm's user profile requires a first and a
+last name, so a user without both is shown "Update account information" after the new password, with any first name
 already filled in. A user with a full name sees no such page. The summary lists the users without a last name.
+Accounts the script reuses keep their state: one with an unverified address is first asked to verify it, a second
+mail, before "Update password".
 
 In a cluster, run both steps as Kubernetes Jobs from the API image, which carries the script, with the API's
 environment, that client's credentials and the export mounted (for example at `/export`):

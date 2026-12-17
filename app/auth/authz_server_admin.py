@@ -495,10 +495,14 @@ class AuthServerAdmin:
         first_name: str | None = None,
         last_name: str | None = None,
     ) -> str:
-        """Create a user without credentials; returns its id. The user sets a password with "Forgot password"."""
+        """Create a user without credentials; returns its id. The user sets a password with "Forgot password".
+
+        The address counts as verified: the reset mail is the first thing that lets anyone into the account, so it
+        proves the address again, and an unverified one would make Keycloak send a verification mail as well."""
         body: dict[str, Any] = {"username": username, "enabled": enabled, "emailVerified": False}
         if email:
             body["email"] = email
+            body["emailVerified"] = True
         if first_name:
             body["firstName"] = first_name
         if last_name:
