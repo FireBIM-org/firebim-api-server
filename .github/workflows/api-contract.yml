@@ -1,0 +1,57 @@
+name: API contract
+
+# Fails a PR whose openapi.json breaks clients of the API (a removed endpoint, a renamed or newly required
+# field, a narrower type ...) compared with the branch it merges into. firebim-webapp generates its client
+# from this file. When the break is intended, add the `breaking-api-change` label: the check then reports the
+# changes without failing. Every change, breaking or not, is listed in the job summary.
+
+on:
+  pull_request:
+    branches: [main, 'release/*']
+    # labeled/unlabeled: adding or removing the label runs the check again.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+concurrency:
+  group: api-contract-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  OASDIFF_VERSION: 1.46.0
+  # sha256 of oasdiff_<version>_linux_amd64.tar.gz, from the release's checksums.txt
+  OASDIFF_SHA256: f426537c8798109d096d2b72e63b02bfcc1de03f3b732c215032b872f76b39c9
+
+jobs:
+  breaking-changes:
+    name: Breaking API changes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install oasdiff
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/oasdiff.tar.gz" \
+            "https://github.com/oasdiff/oasdiff/releases/download/v${OASDIFF_VERSION}/oasdiff_${OASDIFF_VERSION}_linux_amd64.tar.gz"
+          echo "${OASDIFF_SHA256}  $RUNNER_TEMP/oasdiff.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/oasdiff.tar.gz" -C "$RUNNER_TEMP" oasdiff
+      - name: Compare openapi.json with the base branch
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          BREAK_ALLOWED: ${{ contains(github.event.pull_request.labels.*.name, 'breaking-api-change') }}
+        run: |
+          oasdiff="$RUNNER_TEMP/oasdiff"
+          git fetch --depth=1 origin "$BASE_REF"
+          git show FETCH_HEAD:openapi.json > "$RUNNER_TEMP/base.json"
+
+          "$oasdiff" changelog "$RUNNER_TEMP/base.json" openapi.json --format markdown >> "$GITHUB_STEP_SUMMARY"
+
+          if "$oasdiff" breaking "$RUNNER_TEMP/base.json" openapi.json --format githubactions --fail-on ERR; then
+            exit 0
+          fi
+          if [ "$BREAK_ALLOWED" = "true" ]; then
+            echo "::warning::openapi.json has breaking changes; the breaking-api-change label marks them as intended."
+            exit 0
+          fi
+          echo "::error::openapi.json has breaking changes for API clients. If they are intended, add the breaking-api-change label and say in the PR description what clients must change."
+          exit 1
