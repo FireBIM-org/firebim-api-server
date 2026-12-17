@@ -345,8 +345,11 @@ none. Accounts with an unverified address and administrators' accounts are repor
 Run the Alembic migrations first (`uv run alembic upgrade head`): `7c1e4f2a9b10` adds `users.subject`, which
 `create_all` at startup does not add to an existing `users` table. A deployed database without an `alembic_version` table needs
 `uv run alembic stamp d9553d63ba7d` before `uv run alembic upgrade head`. Then, with an Authentik export (a JSON list
-of `{username, email, is_active, is_admin, name, authentik_sub}`; `name` is Authentik's full name and `authentik_sub`
-the subject Authentik put in tokens, both optional, a string or null):
+of `{username, email, is_active, is_admin, name, authentik_sub, password}`, each optional field a string or null):
+
+- `name`: Authentik's full name.
+- `authentik_sub`: the subject Authentik put in tokens.
+- `password`: Authentik's stored password exactly as it is, Django's `algorithm$iterations$salt$hash`.
 
 ```bash
 uv run python scripts/migrate_authentik_users.py export.json --dry-run
@@ -370,9 +373,22 @@ exits 1 and lists the conflicts:
 - Settle each conflict by fixing the export or Keycloak, or in a resolutions file passed as `--resolutions`: a JSON
   object from export username to the Keycloak user id to link, or `"skip"`. Later runs with the same file honour it.
 
-With a clean plan, it creates each user in Keycloak without a password, or reuses the planned account, and adds active
-admins to `ADMIN_GROUP` (an inactive one gets no admin rights). It sets `users.subject` and prints the users to email
-with the "Forgot password" instructions. A rerun after a complete or partial run changes nothing already done.
+With a clean plan, it creates each user in Keycloak, or reuses the planned account, and adds active admins to
+`ADMIN_GROUP` (an inactive one gets no admin rights). It sets `users.subject` and prints the users to email in two
+lists: those who sign in with their existing password, and those who choose "Forgot password". A rerun after a
+complete or partial run changes nothing already done.
+
+**Passwords:**
+
+- **Carried over:** a Django `pbkdf2_sha256` hash, at any iteration count, becomes the new account's password, as an
+  imported Keycloak `pbkdf2-sha256` credential with the same iterations, the salt string's bytes in base64 and the
+  32-byte key. The user signs in with the password they had.
+- **Not carried over:** no password, an unusable one (starting with `!`) or another algorithm. Each is listed per user,
+  and that user takes the "Forgot password" path.
+- **Never written:** a reused account never gets a password from the export, and a rerun never overwrites one. An
+  account the script created with a carried-over password and that is still unverified is recognised on a rerun by
+  that password's algorithm and iteration count.
+- **No hash is shown:** the script never prints or logs a hash, also not in errors.
 It sets the first and last name from `name`, split at the last space as Keycloak splits a single name from an
 identity provider (`Maria dos Santos`: first name `Maria dos`, last name `Santos`); a one-word name is the first name
 only. A reused account gets the names only if it has neither, so a name already in Keycloak is never overwritten.
@@ -380,13 +396,21 @@ only. A reused account gets the names only if it has neither, so a name already 
 the credentials of a temporary client that has `realm-admin` (`AUTH_SERVER_ADMIN_CLIENT_ID`/`_SECRET`): the API's own
 admin client may not add anyone to `ADMIN_GROUP`.
 
-Accounts it creates have their address marked verified: the reset mail proves it, and nobody can sign in to the
-account before that. What a moved user sees (tested on 26.8.3): "Forgot password" sends one mail, "Reset password";
-its link opens "Update password", and after it they are signed in. The realm's user profile requires a first and a
-last name, so a user without both is shown "Update account information" after the new password, with any first name
-already filled in. A user with a full name sees no such page. The summary lists the users without a last name.
-Reused accounts keep their state. One reused through the resolutions file with an unverified address is first asked
-to verify it, which is a second mail, before "Update password".
+What a moved user sees (tested on 26.8.3):
+
+- **With a carried-over password:** the address page, then the password page with their old password. Because nothing
+  has proven the address, the account is created unverified, so "Email verification" follows: a "Verify email" mail,
+  whose link signs them in. An administrator then sets up the one-time code.
+  - On that first sign-in Keycloak re-hashes the password with the realm's own algorithm (argon2 in 26.8).
+  - A wrong password is refused and counted by the brute-force protection, as for any account.
+- **Without one:** the account's address counts as verified, because the reset mail proves it and nobody can sign in
+  before that. "Forgot password" sends one mail, "Reset password"; its link opens "Update password", and after it
+  they are signed in.
+- **Missing names:** the realm's user profile requires a first and a last name. A user without both is shown "Update
+  account information", after the password or the verification, with any first name already filled in. A user with a
+  full name sees no such page. The summary lists the users without a last name.
+- **Reused accounts** keep their state. One reused through the resolutions file with an unverified address is first
+  asked to verify it, which is a second mail, before "Update password".
 
 In a cluster, run both steps as Kubernetes Jobs from the API image, which carries the script, with the API's
 environment, that client's credentials and the export mounted (for example at `/export`):
