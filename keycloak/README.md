@@ -75,6 +75,23 @@ admin permissions and the client policies. A user's password is set only when pr
 | `LOCAL_ADMIN_OTP_SECRET` | no | A fixed TOTP secret (raw text) for the admin, for scripts; without it the admin enrols an authenticator app at the first step-up |
 | `MOCK_IDP_URL`, `MOCK_IDP_INTERNAL_URL`, `MOCK_IDP_CLIENT_ID`, `MOCK_IDP_CLIENT_SECRET` | no | The mock company identity provider (a Dex issuer) and organization `acme` with domain `acme.test`; created only when `MOCK_IDP_URL` is set |
 
+## Sessions
+
+Access tokens last 5 minutes. A sign-in session lasts 30 days from its last use and at most 60 days; refresh tokens
+live within it, so `refresh_expires_in` is 30 days. "Remember me" is offered on the address page, and the
+remember-me lifetimes are left unset, so a remembered session has the same 30/60 days. What it changes is the
+browser cookie. Tested on 26.8.3 in headless Chrome:
+
+- **Ticked:** `KEYCLOAK_IDENTITY` lasts 60 days, so a browser restart keeps the sign-in (`prompt=none` still returns a
+  code). `KEYCLOAK_REMEMBER_ME`, lasting 365 days, keeps the address to fill in the address page next time.
+- **Not ticked:** `KEYCLOAK_IDENTITY` is a session cookie, and after a browser restart `prompt=none` answers
+  `login_required`.
+- **Company users:** they see the box only when they type their address on Keycloak's page. A request with
+  `login_hint` goes straight to the company's provider and shows no box. The choice is kept from the second company
+  sign-in on. The first one, which creates or links the account, ends with a session cookie even when the box was
+  ticked.
+- **Admin scope:** a remembered session does not change it: the one-time code is still asked on every request for it.
+
 ## Admin scope and multi-factor authentication
 
 Keycloak issues `firebim:admin` only after the one-time code, by configuration alone. The client policy
@@ -148,16 +165,17 @@ Each company provider is therefore restricted, by configuration, to its organiza
 | Essential claim value (`claimFilterValue`) | `(?i)[^@\s]+@(acme\.test\|acme\.example)`: the organization's verified domains, matched in full | |
 | Disable user info (`disableUserInfo`) | on | Otherwise Keycloak takes the email from userinfo, which the filter does not check: a provider could put its own domain in the ID token and another address in userinfo (tested: that took over the other account) |
 | First login flow | `firebim company first login` | Links an existing account at the company's domains without further screens |
+| Pass login_hint (`loginHint`) | on | The address the user gave FireBIM (typed, or the web app's `login_hint`) is filled in on the company's sign-in page. It goes to the provider Keycloak sends the user to, normally the one their address's domain is routed to |
 
-Every provisioning run sets all five on every identity provider linked to an organization **in the live realm**,
+Every provisioning run sets all six on every identity provider linked to an organization **in the live realm**,
 including one created by hand in the admin console, from the verified domains of its organizations, and logs what it
 changed. It fails, naming the provider, for an enabled linked provider it cannot restrict: a SAML provider (these
 settings are OpenID Connect ones; see "SAML identity providers" below), or one whose organizations have no verified
 domain. A disabled provider is skipped. The provider must send `email` in its ID token
 (OpenID Connect providers commonly do).
 
-`provision.py --check keycloak/realm.yaml` changes nothing and exits non-zero when a linked provider is not in the
-restricted state, for example after a domain was added or a setting changed by hand. It needs only `KC_URL` and the
+`provision.py --check keycloak/realm.yaml` changes nothing and exits non-zero when a linked provider lacks any of
+the six (it reports them as "not restricted"), for example after a domain was added or a setting changed by hand. It needs only `KC_URL` and the
 admin credentials; run it on a schedule against staging and production.
 
 The API's onboarding endpoint cannot check this itself: its narrowed admin client may not read identity provider

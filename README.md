@@ -228,7 +228,7 @@ claims:
 | Principal | Recognised by | Acts on | Refused when |
 | --- | --- | --- | --- |
 | `user` | `users.subject` = token `sub` (created on first use) | their own data | the client (`azp`) is a suspended or unregistered third-party app (`CLIENT_SUSPENDED`, `UNREGISTERED_CLIENT`), or an unapproved app is at its user cap (`APP_USER_CAP_REACHED`) |
-| `personal_service_account` | `service_accounts.subject` = token `sub` | its owner's data and permissions | suspended, or the owner is inactive (`OWNER_INACTIVE`) |
+| `personal_service_account` | `service_accounts.subject` = token `sub` | its owner's data and permissions | suspended, or the owner is inactive in the API or disabled in Keycloak (`OWNER_INACTIVE`; checked through the Admin REST API, remembered for 60 seconds, 503 `AUTH_SERVER_UNAVAILABLE` when Keycloak cannot be asked) |
 | `organization_service_account` | `service_accounts.subject` = token `sub` | its own user row; only roles assigned to it | suspended |
 
 A client-credentials token (it carries `client_id`) whose subject is not a registered service account is refused
@@ -239,7 +239,7 @@ Every authenticated route needs the scope of its router (`app/auth/scopes.py`), 
 | Routes | Read (GET, and POSTs that only compute or read) | Write |
 | --- | --- | --- |
 | `/ifc-models`, `/ids-files` | `models:read` | `models:write` |
-| `/rules`, `/rulebuilder`, `/graphs` | `rules:read` | `rules:write` |
+| `/rules`, `/rulebuilder`, `/graphs` | `rules:read` (the graphs of IFC models also `models:read`) | `rules:write` |
 | `/checks` | `checks:run` | `checks:run` |
 | `/ontologies`, `/lexicon` (authenticated routes) | `ontologies:read` | `ontologies:write` |
 | `GET /demo/approved` | `demo:approved` | |
@@ -296,11 +296,35 @@ only tokens with the built-in `kc-admin-api` client scope, which the API request
 
 Rules: unapproved apps hold only open-tier scopes (assigned as optional client scopes, so the consent screen lists
 them, with the `OIDC_AUDIENCE` scope as default), show the "unverified" warning (`firebim.verified=false`) and are
-capped at `UNAPPROVED_APP_USER_CAP` users. Approval adds the approval-tier scopes granted and lifts both; asking for
-more approval-tier scopes later sends the app back to review. First-party scopes are never assignable. Redirect URIs
-are exact (no wildcards), HTTPS or loopback HTTP (native apps, local development); web origins must be origins of
-redirect URIs, and confidential apps have none. Suspension disables the client and the API refuses its tokens at once. CORS allows
-`BACKEND_CORS_ORIGINS` plus the web origins of registered apps that are not suspended (without credentials).
+capped at `UNAPPROVED_APP_USER_CAP` users. Approval adds the approval-tier scopes granted and lifts both. Review:
+
+- **What can be approved:** only a submitted, complete request (terms, homepage, privacy policy, support and security
+  contacts), and only with a justification for every approval-tier scope granted.
+- **Stale decisions:** every change of a reviewed field, a request and a decision changes the app's `review_version`.
+  `approve` and `reject` name the version the reviewer looked at; a stale one gets 409 `STALE_REVIEW`.
+- **Material changes:** a change of name, logo, homepage, privacy policy, redirect, post-logout or web origin URIs
+  makes an approved app unverified again until a new review: the warning and the cap return, and its approval-tier
+  scopes leave the client. The approved set stays recorded.
+  - Users who consented keep their consent and their sessions.
+  - New authorizations no longer get the approval-tier scopes. Tokens already issued keep them for at most their 5
+    minutes.
+- **New approval-tier scopes:** an approval-tier scope added later takes effect only after a new request and review;
+  until then an approved app keeps what was approved.
+
+First-party scopes are never assignable.
+
+**Redirect URIs** are exact (no wildcards) and use HTTPS or loopback HTTP:
+
+- Loopback HTTP serves native apps and apps under development.
+- An approved confidential app runs on a server and uses HTTPS only: approval is refused (409 `LOOPBACK_REDIRECT`)
+  while it has a loopback HTTP redirect or post-logout URI. Adding one later is a material change: the app becomes
+  unverified until it is reviewed again.
+- Public clients keep loopback HTTP, because native apps need it.
+
+Web origins must be origins of redirect URIs, and confidential apps have none.
+
+Suspension disables the client, and the API refuses its tokens at once. CORS allows `BACKEND_CORS_ORIGINS` plus the
+web origins of registered apps that are not suspended (without credentials).
 
 ### Company onboarding
 
@@ -321,15 +345,34 @@ none. Accounts with an unverified address and administrators' accounts are repor
 Run the Alembic migrations first (`uv run alembic upgrade head`): `7c1e4f2a9b10` adds `users.subject`, which
 `create_all` at startup does not add to an existing `users` table. A deployed database without an `alembic_version` table needs
 `uv run alembic stamp d9553d63ba7d` before `uv run alembic upgrade head`. Then, with an Authentik export (a JSON list
-of `{username, email, is_active, is_admin, name}`, where `name` is Authentik's full name, optional, a string or null):
+of `{username, email, is_active, is_admin, name, authentik_sub}`; `name` is Authentik's full name and `authentik_sub`
+the subject Authentik put in tokens, both optional, a string or null):
 
 ```bash
 uv run python scripts/migrate_authentik_users.py export.json --dry-run
 uv run python scripts/migrate_authentik_users.py export.json
 ```
 
-It creates each user in Keycloak without a password (or reuses the existing one), adds admins to `ADMIN_GROUP`, sets
-`users.subject` matched by username, and prints the users to email with the "Forgot password" instructions.
+It first plans every user and writes nothing, in Keycloak or the database, while the plan has a conflict; the run then
+exits 1 and lists the conflicts:
+
+- The API's user is the row with the export's `authentik_sub` (`users.authentik_sub`), or without one the row with its
+  username.
+- Its Keycloak account is the one the row is already linked to (from an earlier run). Otherwise it is an account whose
+  username or address matches, reused only if it has the same address, verified, and no other API user is linked to
+  it. Otherwise a new account is created.
+- Conflicts:
+  - a match with another or an unverified address;
+  - matches of two different accounts;
+  - an API user linked to another account;
+  - two export rows on one account or one API user;
+  - duplicates in the export.
+- Settle each conflict by fixing the export or Keycloak, or in a resolutions file passed as `--resolutions`: a JSON
+  object from export username to the Keycloak user id to link, or `"skip"`. Later runs with the same file honour it.
+
+With a clean plan, it creates each user in Keycloak without a password, or reuses the planned account, and adds active
+admins to `ADMIN_GROUP` (an inactive one gets no admin rights). It sets `users.subject` and prints the users to email
+with the "Forgot password" instructions. A rerun after a complete or partial run changes nothing already done.
 It sets the first and last name from `name`, split at the last space as Keycloak splits a single name from an
 identity provider (`Maria dos Santos`: first name `Maria dos`, last name `Santos`); a one-word name is the first name
 only. A reused account gets the names only if it has neither, so a name already in Keycloak is never overwritten.
@@ -342,8 +385,8 @@ account before that. What a moved user sees (tested on 26.8.3): "Forgot password
 its link opens "Update password", and after it they are signed in. The realm's user profile requires a first and a
 last name, so a user without both is shown "Update account information" after the new password, with any first name
 already filled in. A user with a full name sees no such page. The summary lists the users without a last name.
-Accounts the script reuses keep their state: one with an unverified address is first asked to verify it, a second
-mail, before "Update password".
+Reused accounts keep their state. One reused through the resolutions file with an unverified address is first asked
+to verify it, which is a second mail, before "Update password".
 
 In a cluster, run both steps as Kubernetes Jobs from the API image, which carries the script, with the API's
 environment, that client's credentials and the export mounted (for example at `/export`):
@@ -423,7 +466,7 @@ before ever running `alembic upgrade` there.
 | `GET /admin/overview` | User counts (total, active, new in 7/30 days, seen in 7 days), IFC/IDS counts by processing state, `StorageSummary` |
 | `GET /admin/users?search=&limit=50&offset=0&sort=created_at\|last_seen_at\|storage_bytes\|username&order=desc\|asc` | `{items: AdminUser[], total}`; `search` matches username or email (case-insensitive), `limit` ≤ 200 |
 | `GET /admin/users/{user_id}` | `AdminUserDetail`: the user, their 10 newest IFC models and IDS files, and a live per-prefix listing of their objects (at most 200 prefixes or 15 s; `storage_by_prefix_complete` is false when it stopped early) |
-| `PATCH /admin/users/{user_id}` `{"is_active": bool}` | `AdminUser`; deactivating yourself is 400 `CANNOT_DEACTIVATE_SELF` |
+| `PATCH /admin/users/{user_id}` `{"is_active": bool}` | `AdminUser`. The one offboarding action: also disables (or enables) the Keycloak account, so the user cannot sign in, and their personal service accounts stop. Deactivating yourself is 400 `CANNOT_DEACTIVATE_SELF`; an administrator's account, which the API may not change in Keycloak, is 409 `ADMIN_ACCOUNT` until they are removed from `ADMIN_GROUP` there |
 | `GET /admin/storage?top=10` | `StorageSummary` plus `top_users` |
 | `POST /admin/storage/reconcile` | Reconciles synchronously and returns `StorageSummary` (409 `RECONCILE_IN_PROGRESS`, 502 `RECONCILE_FAILED`); rate limited as an expensive route. A large bucket can take longer than the webapp proxy waits (120 s): the reconcile still finishes, and until then a retry answers 409. Prefer `python -m app.storage.reconcile` or the CronJob for big buckets |
 | `GET /admin/system` | Build info, environment, database/S3/Celery/authorization server checks and the configured limits |
