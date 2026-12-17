@@ -255,6 +255,18 @@ APPROVAL_REQUEST = {
 }
 
 
+def _approve(client, app_body, **payload):
+    return client.post(
+        f"/admin/apps/{app_body['id']}/approve", json={"review_version": app_body["review_version"], **payload}
+    )
+
+
+def _reject(client, app_body, note):
+    return client.post(
+        f"/admin/apps/{app_body['id']}/reject", json={"review_version": app_body["review_version"], "note": note}
+    )
+
+
 def test_approval_flow(dev, keycloak, test_user):
     created = _create(dev)
     missing = dev.post(
@@ -270,9 +282,11 @@ def test_approval_flow(dev, keycloak, test_user):
     pending = dev.post(f"/developer/apps/{created['id']}/approval-request", json=APPROVAL_REQUEST)
     assert pending.status_code == 200, pending.text
     assert pending.json()["status"] == "pending"
+    assert pending.json()["review_version"] == created["review_version"] + 1
+    pending = pending.json()
 
     # Non-admins cannot approve.
-    assert dev.post(f"/admin/apps/{created['id']}/approve", json={"scopes": ["demo:approved"]}).status_code == 403
+    assert _approve(dev, pending, scopes=["demo:approved"]).status_code == 403
 
     _as_admin(test_user)
     queue = dev.get("/admin/apps", params={"status": "pending"}).json()
@@ -280,9 +294,9 @@ def test_approval_flow(dev, keycloak, test_user):
     # The reviewer sees the request itself.
     assert queue[0]["scope_justifications"] == APPROVAL_REQUEST["scope_justifications"]
     assert queue[0]["security_contact"] == APPROVAL_REQUEST["security_contact"]
-    assert dev.post(f"/admin/apps/{created['id']}/approve", json={"scopes": ["models:read"]}).status_code == 422
-    assert dev.post(f"/admin/apps/{created['id']}/approve", json={"scopes": ["firebim:admin"]}).status_code == 422
-    approved = dev.post(f"/admin/apps/{created['id']}/approve", json={"scopes": ["demo:approved"], "note": "ok"})
+    assert _approve(dev, pending, scopes=["models:read"]).status_code == 422
+    assert _approve(dev, pending, scopes=["firebim:admin"]).status_code == 422
+    approved = _approve(dev, pending, scopes=["demo:approved"], note="ok")
     assert approved.status_code == 200, approved.text
     body = approved.json()
     assert (body["status"], body["verified"], body["user_cap"]) == ("approved", True, None)
@@ -291,28 +305,36 @@ def test_approval_flow(dev, keycloak, test_user):
     client = keycloak.client(created["client_id"])
     assert client["attributes"]["firebim.verified"] == "true"
     assert "demo:approved" in keycloak.scope_names(client["id"])[1]
+    # The same decision again is stale.
+    assert (_approve(dev, pending, scopes=["demo:approved"]).json()["code"]) == "NOT_PENDING"
 
 
 def _approved_app(dev, test_user, keycloak, *, approve_scopes=()):
     created = _create(dev, scopes=["models:read", *approve_scopes])
+    pending = dev.post(f"/developer/apps/{created['id']}/approval-request", json=APPROVAL_REQUEST)
+    assert pending.status_code == 200, pending.text
     _as_admin(test_user)
-    response = dev.post(f"/admin/apps/{created['id']}/approve", json={"scopes": list(approve_scopes)})
+    response = _approve(dev, pending.json(), scopes=list(approve_scopes))
     assert response.status_code == 200, response.text
     as_principal(app, make_principal(test_user))
-    return created
+    return response.json()
 
 
-def test_new_approval_scopes_send_an_approved_app_back_to_review(dev, keycloak, test_user):
+def test_new_approval_scopes_need_a_new_request(dev, keycloak, test_user):
     created = _approved_app(dev, test_user, keycloak)
-    response = dev.patch(f"/developer/apps/{created['id']}", json={"scopes": ["models:read", "demo:approved"]})
-    body = response.json()
-    assert body["status"] == "pending"
-    assert body["verified"] is True  # still no cap and no warning for what was approved
+    body = dev.patch(f"/developer/apps/{created['id']}", json={"scopes": ["models:read", "demo:approved"]}).json()
+    assert (body["status"], body["verified"]) == ("approved", True)  # what was approved stays in effect
     client = keycloak.client(created["client_id"])
     assert "demo:approved" not in keycloak.scope_names(client["id"])[1]
+    no_reason = dev.post(
+        f"/developer/apps/{created['id']}/approval-request", json={**APPROVAL_REQUEST, "scope_justifications": {}}
+    )
+    assert no_reason.json()["code"] == "JUSTIFICATION_REQUIRED"
+    pending = dev.post(f"/developer/apps/{created['id']}/approval-request", json=APPROVAL_REQUEST).json()
+    assert (pending["status"], pending["verified"]) == ("pending", True)
 
     _as_admin(test_user)
-    rejected = dev.post(f"/admin/apps/{created['id']}/reject", json={"note": "Not needed"}).json()
+    rejected = _reject(dev, pending, "Not needed").json()
     assert rejected["status"] == "approved"  # keeps its earlier approval
     assert rejected["scopes"] == ["models:read"]
     assert rejected["review_note"] == "Not needed"
@@ -321,17 +343,82 @@ def test_new_approval_scopes_send_an_approved_app_back_to_review(dev, keycloak, 
 def test_open_scope_changes_keep_an_approved_app_approved(dev, keycloak, test_user):
     created = _approved_app(dev, test_user, keycloak)
     body = dev.patch(f"/developer/apps/{created['id']}", json={"scopes": ["models:read", "rules:read"]}).json()
-    assert body["status"] == "approved"
+    assert (body["status"], body["verified"]) == ("approved", True)
+    assert body["review_version"] == created["review_version"] + 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"redirect_uris": ["https://elsewhere.example/callback"], "web_origins": ["https://elsewhere.example"]},
+        {"post_logout_redirect_uris": ["https://elsewhere.example/"]},
+        {"name": "Totally official viewer"},
+        {"logo_url": "https://elsewhere.example/logo.png"},
+        {"homepage_url": "https://elsewhere.example"},
+        {"privacy_policy_url": "https://elsewhere.example/privacy"},
+    ],
+    ids=["redirect-and-origin", "post-logout", "name", "logo", "homepage", "privacy-policy"],
+)
+def test_a_material_change_makes_an_approved_app_unverified(dev, keycloak, test_user, change):
+    created = _approved_app(dev, test_user, keycloak, approve_scopes=["demo:approved"])
+    body = dev.patch(f"/developer/apps/{created['id']}", json=change).json()
+    assert (body["status"], body["verified"], body["user_cap"]) == ("unapproved", False, 25)
+    assert body["approved_scopes"] == ["demo:approved"]  # recorded, but not in effect until a new review
+    client = keycloak.client(created["client_id"])
+    assert client["attributes"]["firebim.verified"] == "false"
+    assert "demo:approved" not in keycloak.scope_names(client["id"])[1]
+
+
+def test_a_description_change_keeps_the_approval(dev, keycloak, test_user):
+    created = _approved_app(dev, test_user, keycloak, approve_scopes=["demo:approved"])
+    body = dev.patch(f"/developer/apps/{created['id']}", json={"description": "Now with dark mode"}).json()
+    assert (body["status"], body["verified"]) == ("approved", True)
+
+
+def test_approval_needs_a_submitted_request(dev, test_user):
+    created = _create(dev)
+    _as_admin(test_user)
+    response = _approve(dev, created, scopes=[])
+    assert (response.status_code, response.json()["code"]) == (409, "NOT_PENDING")
+
+
+def test_a_stale_decision_is_refused(dev, test_user):
+    created = _create(dev)
+    pending = dev.post(f"/developer/apps/{created['id']}/approval-request", json=APPROVAL_REQUEST).json()
+    dev.patch(f"/developer/apps/{created['id']}", json={"redirect_uris": ["https://viewer.example/other"]})
+    _as_admin(test_user)
+    for response in (_approve(dev, pending, scopes=["demo:approved"]), _reject(dev, pending, "No")):
+        assert (response.status_code, response.json()["code"]) == (409, "STALE_REVIEW")
+    current = dev.get("/admin/apps", params={"status": "pending"}).json()[0]
+    assert _approve(dev, current, scopes=["demo:approved"]).status_code == 200
+
+
+def test_approval_needs_a_complete_request_and_a_justification_per_scope(dev, test_user, session):
+    created = _create(dev)
+    pending = dev.post(f"/developer/apps/{created['id']}/approval-request", json=APPROVAL_REQUEST).json()
+    row = session.get(OAuthApp, created["id"])
+    row.scope_justifications = {}
+    session.add(row)
+    session.commit()
+    _as_admin(test_user)
+    response = _approve(dev, pending, scopes=["demo:approved"])
+    assert (response.status_code, response.json()["code"]) == (422, "JUSTIFICATION_MISSING")
+    row.security_contact = None
+    session.add(row)
+    session.commit()
+    response = _approve(dev, pending, scopes=[])
+    assert (response.status_code, response.json()["code"]) == (409, "INCOMPLETE_REQUEST")
+    assert "security contact" in response.json()["detail"]
 
 
 def test_reject_an_unverified_app(dev, test_user):
     created = _create(dev)
-    dev.post(f"/developer/apps/{created['id']}/approval-request", json=APPROVAL_REQUEST)
+    pending = dev.post(f"/developer/apps/{created['id']}/approval-request", json=APPROVAL_REQUEST).json()
     _as_admin(test_user)
-    assert dev.post(f"/admin/apps/{created['id']}/reject", json={"note": ""}).status_code == 422
-    body = dev.post(f"/admin/apps/{created['id']}/reject", json={"note": "Privacy policy missing"}).json()
+    assert _reject(dev, pending, "").status_code == 422
+    body = _reject(dev, pending, "Privacy policy missing").json()
     assert body["status"] == "rejected"
-    assert dev.post(f"/admin/apps/{created['id']}/reject", json={"note": "again"}).status_code == 409
+    assert _reject(dev, body, "again").status_code == 409
 
 
 def test_suspend_and_unsuspend_an_app(dev, keycloak, test_user):
@@ -340,7 +427,7 @@ def test_suspend_and_unsuspend_an_app(dev, keycloak, test_user):
     body = dev.post(f"/admin/apps/{created['id']}/suspend", json={"note": "Abuse report"}).json()
     assert body["status"] == "suspended"
     assert keycloak.client(created["client_id"])["enabled"] is False
-    assert dev.post(f"/admin/apps/{created['id']}/approve", json={"scopes": []}).status_code == 409
+    assert _approve(dev, body, scopes=[]).status_code == 409
     as_principal(app, make_principal(test_user))
     assert dev.patch(f"/developer/apps/{created['id']}", json={"name": "x"}).status_code == 409
     _as_admin(test_user)
@@ -575,3 +662,108 @@ def test_unconfigured_admin_api_is_503(dev, monkeypatch):
     response = dev.get("/developer/scopes")
     assert response.status_code == 503
     assert response.json()["code"] == "AUTH_SERVER_NOT_CONFIGURED"
+
+
+# --- the registry and Keycloak stay in step -------------------------------------------------------------------------
+
+
+def test_clearing_an_optional_field_clears_it_on_the_client(dev, keycloak):
+    created = _create(
+        dev,
+        homepage_url="https://viewer.example",
+        privacy_policy_url="https://viewer.example/privacy",
+        logo_url="https://viewer.example/logo.png",
+    )
+    client = keycloak.client(created["client_id"])
+    assert client["baseUrl"] == "https://viewer.example"
+    assert client["attributes"]["policyUri"] == "https://viewer.example/privacy"
+    response = dev.patch(
+        f"/developer/apps/{created['id']}", json={"homepage_url": None, "privacy_policy_url": "", "logo_url": None}
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["homepage_url"], body["privacy_policy_url"], body["logo_url"]) == (None, None, None)
+    client = keycloak.client(created["client_id"])
+    assert not client.get("baseUrl")
+    assert "policyUri" not in client["attributes"] and "logoUri" not in client["attributes"]
+
+
+@pytest.mark.parametrize("field", ["homepage_url", "privacy_policy_url", "logo_url"])
+def test_public_pages_must_use_https_on_create_and_edit(dev, field):
+    response = dev.post("/developer/apps", json={**SPA, field: "http://viewer.example/page"})
+    assert (response.status_code, response.json()["code"]) == (422, "INVALID_CLIENT_METADATA")
+    created = _create(dev)
+    response = dev.patch(f"/developer/apps/{created['id']}", json={field: "http://viewer.example/page"})
+    assert (response.status_code, response.json()["code"]) == (422, "INVALID_CLIENT_METADATA")
+
+
+def test_a_failure_between_the_organization_accounts_two_rows_leaves_nothing(
+    dev, keycloak, session, test_user, monkeypatch
+):
+    from app.api import developer
+
+    session.add(OrganizationAdmin(organization_id="org-acme", user_id=test_user.id))
+    session.commit()
+    keycloak.add_organization("org-acme", "Acme", members=[])
+    keycloak.org_members["test-sub"] = {"org-acme"}
+
+    def fails_after_the_user_row(db, account, *, commit=True):
+        developer.provision_service_account_user.__wrapped__(db, account, commit=commit)
+        raise RuntimeError("the database went away")
+
+    fails_after_the_user_row.__wrapped__ = developer.provision_service_account_user
+    monkeypatch.setattr(developer, "provision_service_account_user", fails_after_the_user_row)
+    before = set(keycloak.clients)
+    response = dev.post(
+        "/developer/service-accounts",
+        json={
+            "name": "CI",
+            "auth_method": "client_secret",
+            "scopes": ["models:read"],
+            "owner": {"type": "organization", "organization_id": "org-acme"},
+        },
+    )
+    assert response.status_code == 500
+    session.rollback()
+    assert session.exec(select(ServiceAccount)).all() == []
+    assert session.exec(select(User).where(User.username.startswith("service-account-"))).all() == []
+    assert set(keycloak.clients) == before
+
+
+SERVER_APP = {
+    "name": "Server report",
+    "client_type": "confidential",
+    "redirect_uris": ["http://localhost:5000/callback", "https://reports.example/callback"],
+    "post_logout_redirect_uris": [],
+    "scopes": ["models:read"],
+}
+
+
+def test_an_approved_confidential_app_uses_https_only(dev, test_user):
+    created = dev.post("/developer/apps", json=SERVER_APP).json()
+    pending = dev.post(f"/developer/apps/{created['id']}/approval-request", json=APPROVAL_REQUEST).json()
+    _as_admin(test_user)
+    refused = _approve(dev, pending, scopes=[])
+    assert (refused.status_code, refused.json()["code"]) == (409, "LOOPBACK_REDIRECT")
+    assert "http://localhost:5000/callback" in refused.json()["detail"]
+
+    as_principal(app, make_principal(test_user))
+    dev.patch(f"/developer/apps/{created['id']}", json={"redirect_uris": ["https://reports.example/callback"]})
+    pending = dev.post(f"/developer/apps/{created['id']}/approval-request", json=APPROVAL_REQUEST).json()
+    _as_admin(test_user)
+    approved = _approve(dev, pending, scopes=[]).json()
+    assert approved["verified"] is True
+
+    # Adding a loopback callback back is a material change.
+    as_principal(app, make_principal(test_user))
+    uris = ["https://reports.example/callback", "http://127.0.0.1:5000/callback"]
+    body = dev.patch(f"/developer/apps/{created['id']}", json={"redirect_uris": uris}).json()
+    assert (body["status"], body["verified"]) == ("unapproved", False)
+
+
+def test_a_public_app_keeps_its_loopback_callback_when_approved(dev, test_user):
+    native = {**SPA, "redirect_uris": ["http://127.0.0.1:8400/callback"], "web_origins": [], "scopes": ["models:read"]}
+    created = dev.post("/developer/apps", json=native).json()
+    pending = dev.post(f"/developer/apps/{created['id']}/approval-request", json=APPROVAL_REQUEST).json()
+    _as_admin(test_user)
+    assert _approve(dev, pending, scopes=[]).status_code == 200

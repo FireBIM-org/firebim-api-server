@@ -63,8 +63,7 @@ def test_migration_dry_run_writes_nothing(keycloak, session, api_users):
 
 
 def test_migration_creates_users_links_subjects_and_is_idempotent(keycloak, session, api_users, capsys):
-    # Already in Keycloak, with an address not verified yet.
-    keycloak.add_user("jonas.lund", "jonas.lund@firebim.test", user_id="kc-jonas", email_verified=False)
+    keycloak.add_user("jonas.lund", "jonas.lund@firebim.test", user_id="kc-jonas")  # already in Keycloak
     users = migration.load_export(EXAMPLE_EXPORT)
     admin = keycloak.admin()
     summary = _run(migration.migrate(users, admin, session, dry_run=False))
@@ -80,9 +79,8 @@ def test_migration_creates_users_links_subjects_and_is_idempotent(keycloak, sess
     # jonas.lund already had an account without names: it gets the export's one-word name as its first name.
     assert by_name["jonas.lund"]["firstName"] == "Jonas" and "lastName" not in by_name["jonas.lund"]
     assert "credentials" not in by_name["ingrid.holm"]  # no password: they use "Forgot password"
-    # Created accounts with an address count as verified, so the reset mail is the only mail; a reused one is unchanged.
+    # Created accounts with an address count as verified, so the reset mail is the only mail.
     assert all(by_name[name]["emailVerified"] is True for name in ("ingrid.holm", "maria.santos", "olaf.berg"))
-    assert by_name["jonas.lund"]["emailVerified"] is False
     assert keycloak.group_members["group-admins"] == {by_name["ingrid.holm"]["id"]}
     # The admin sets up a one-time code at the first sign-in; the admin pages refuse an account without one.
     assert by_name["ingrid.holm"]["requiredActions"] == ["CONFIGURE_TOTP"]
@@ -158,13 +156,167 @@ def test_migration_reuses_a_keycloak_user_found_by_email(keycloak, session, api_
     assert session.exec(select(User).where(User.username == "ingrid.holm")).one().subject == "kc-ingrid"
 
 
-def test_migration_reports_a_local_subject_it_would_overwrite(keycloak, session):
+def _writes(keycloak):
+    return [f"{r.method} {r.url.path}" for r in keycloak.requests if r.method != "GET" and "/token" not in str(r.url)]
+
+
+def test_a_local_subject_that_is_no_keycloak_user_is_a_conflict(keycloak, session):
     session.add(User(subject="something-else", username="jonas.lund", email="j@firebim.test"))
     session.commit()
     users = [migration.ExportedUser("jonas.lund", "jonas.lund@firebim.test", True, False)]
     summary = _run(migration.migrate(users, keycloak.admin(), session, dry_run=False))
-    assert summary.conflicts == ["jonas.lund: users.subject is already something-else"]
+    assert summary.conflicts == ["jonas.lund: users.subject is something-else, which is no Keycloak user"]
     assert session.exec(select(User)).one().subject == "something-else"
+    assert _writes(keycloak) == []
+
+
+def test_a_username_match_with_another_subject_grants_nothing(keycloak, session):
+    # A local administrator already linked to one account; the username finds a second account with another address.
+    first = keycloak.add_user("ingrid.holm@firebim.test", "ingrid.holm@firebim.test", user_id="kc-ingrid")
+    keycloak.add_user("ingrid.holm", "someone@elsewhere.test", user_id="kc-other")
+    session.add(
+        User(subject=first, authentik_sub="ak-ingrid", username="ingrid.holm", email="ingrid.holm@firebim.test")
+    )
+    session.add(User(authentik_sub="ak-jonas", username="jonas.lund", email="jonas.lund@firebim.test"))
+    session.commit()
+    users = [
+        migration.ExportedUser("ingrid.holm", "ingrid.holm@firebim.test", True, True, "Ingrid Holm", "ak-ingrid"),
+        migration.ExportedUser("jonas.lund", "jonas.lund@firebim.test", True, True, "Jonas Lund", "ak-jonas"),
+    ]
+    summary = _run(migration.migrate(users, keycloak.admin(), session, dry_run=False))
+    assert summary.conflicts == [
+        "ingrid.holm: users.subject is kc-ingrid, but the username or address match Keycloak user kc-other"
+    ]
+    # A failed plan writes nothing at all: no account, group, name, required action or local subject.
+    assert _writes(keycloak) == []
+    assert keycloak.group_members.get("group-admins", set()) == set()
+    assert len(keycloak.users) == 3
+    assert session.exec(select(User).where(User.username == "jonas.lund")).one().subject is None
+
+
+@pytest.mark.parametrize(
+    ("setup", "users", "conflict"),
+    [
+        (
+            lambda kc: kc.add_user("jonas.lund", "jonas@elsewhere.test", user_id="kc-x"),
+            [("jonas.lund", "jonas.lund@firebim.test")],
+            "jonas.lund: Keycloak user kc-x matches but has another address (jonas@elsewhere.test)",
+        ),
+        (
+            lambda kc: kc.add_user(
+                "jonas.lund@firebim.test", "jonas.lund@firebim.test", user_id="kc-x", email_verified=False
+            ),
+            [("jonas.lund", "jonas.lund@firebim.test")],
+            "jonas.lund: Keycloak user kc-x has this address, but it is not verified",
+        ),
+        (
+            lambda kc: (
+                kc.add_user("jonas.lund", "a@firebim.test", user_id="kc-a"),
+                kc.add_user("jonas.lund@firebim.test", "jonas.lund@firebim.test", user_id="kc-b"),
+            ),
+            [("jonas.lund", "jonas.lund@firebim.test")],
+            "jonas.lund: the username and the address match different Keycloak users (kc-a, kc-b)",
+        ),
+        (
+            lambda kc: None,
+            [("jonas.lund", "jonas.lund@firebim.test"), ("Jonas.Lund", "other@firebim.test")],
+            "the export has the username jonas.lund 2 times",
+        ),
+    ],
+    ids=["another-address", "unverified", "two-accounts", "duplicate-in-export"],
+)
+def test_ambiguous_matches_are_conflicts_and_nothing_is_written(keycloak, session, setup, users, conflict):
+    setup(keycloak)
+    exported = [migration.ExportedUser(username, email, True, True) for username, email in users]
+    summary = _run(migration.migrate(exported, keycloak.admin(), session, dry_run=False))
+    assert conflict in summary.conflicts
+    assert _writes(keycloak) == []
+
+
+def test_an_account_already_linked_to_another_local_user_is_a_conflict(keycloak, session):
+    account = keycloak.add_user("jonas.lund@firebim.test", "jonas.lund@firebim.test", user_id="kc-jonas")
+    session.add(User(subject=account, username="jonas", email="jonas.lund@firebim.test"))
+    session.add(User(username="jonas.lund", email="jonas.lund@firebim.test"))
+    session.commit()
+    users = [migration.ExportedUser("jonas.lund", "jonas.lund@firebim.test", True, False)]
+    summary = _run(migration.migrate(users, keycloak.admin(), session, dry_run=True))
+    assert summary.conflicts == ["jonas.lund: Keycloak user kc-jonas is already linked to the API user jonas"]
+
+
+def test_two_export_rows_on_one_account_are_a_conflict(keycloak, session):
+    account = keycloak.add_user("jonas.lund@firebim.test", "jonas.lund@firebim.test", user_id="kc-jonas")
+    users = [
+        migration.ExportedUser("jonas.lund", "jonas.lund@firebim.test", True, False),
+        migration.ExportedUser("jlund", "jl@firebim.test", True, False),
+    ]
+    summary = _run(migration.migrate(users, keycloak.admin(), session, dry_run=False, resolutions={"jlund": account}))
+    assert summary.conflicts == ["jonas.lund, jlund would all be linked to Keycloak user kc-jonas"]
+    assert _writes(keycloak) == []
+
+
+def test_the_resolutions_file_settles_conflicts_and_a_rerun_honours_it(keycloak, session, tmp_path):
+    keycloak.add_user("jonas.lund", "jonas@elsewhere.test", user_id="kc-jonas")  # the operator confirms it is him
+    keycloak.add_user("olaf.berg@firebim.test", "olaf.berg@firebim.test", user_id="kc-olaf", email_verified=False)
+    session.add(User(username="jonas.lund", email="jonas.lund@firebim.test"))
+    session.commit()
+    users = [
+        migration.ExportedUser("jonas.lund", "jonas.lund@firebim.test", True, False),
+        migration.ExportedUser("olaf.berg", "olaf.berg@firebim.test", True, False),
+    ]
+    assert len(_run(migration.migrate(users, keycloak.admin(), session, dry_run=True)).conflicts) == 2
+    path = tmp_path / "resolutions.json"
+    path.write_text(json.dumps({"jonas.lund": "kc-jonas", "olaf.berg": "skip"}))
+    resolutions = migration.load_resolutions(path, users)
+    for _ in range(2):
+        summary = _run(migration.migrate(users, keycloak.admin(), session, dry_run=False, resolutions=resolutions))
+        assert summary.conflicts == [] and summary.errors == []
+        assert summary.reused == ["jonas.lund"] and summary.skipped == ["olaf.berg"]
+    assert session.exec(select(User)).one().subject == "kc-jonas"
+    path.write_text(json.dumps({"someone": "skip"}))
+    with pytest.raises(ValueError):
+        migration.load_resolutions(path, users)
+
+
+def test_an_inactive_admin_gets_no_admin_rights(keycloak, session):
+    users = [migration.ExportedUser("olaf.berg", "olaf.berg@firebim.test", False, True)]
+    summary = _run(migration.migrate(users, keycloak.admin(), session, dry_run=False))
+    assert summary.inactive_admins == ["olaf.berg"] and summary.admins_added == []
+    assert keycloak.group_members.get("group-admins", set()) == set()
+
+
+def test_the_local_user_is_found_by_its_authentik_subject(keycloak, session):
+    session.add(User(authentik_sub="ak-1", username="renamed-in-firebim", email="x@firebim.test"))
+    session.add(User(authentik_sub="ak-2", username="ingrid.holm", email="y@firebim.test"))
+    session.commit()
+    users = [migration.ExportedUser("ingrid.holm", "ingrid.holm@firebim.test", True, False, None, "ak-1")]
+    summary = _run(migration.migrate(users, keycloak.admin(), session, dry_run=False))
+    assert summary.subjects_set == ["ingrid.holm"]
+    rows = {user.authentik_sub: user for user in session.exec(select(User)).all()}
+    assert rows["ak-1"].subject is not None and rows["ak-2"].subject is None
+
+
+def test_a_rerun_after_a_partial_run_reuses_the_created_account(keycloak, session):
+    # The first run created the account, then stopped before linking the local user.
+    keycloak.add_user("jonas.lund@firebim.test", "jonas.lund@firebim.test", user_id="kc-jonas")
+    session.add(User(username="jonas.lund", email="jonas.lund@firebim.test"))
+    session.commit()
+    users = [migration.ExportedUser("jonas.lund", "jonas.lund@firebim.test", True, False)]
+    summary = _run(migration.migrate(users, keycloak.admin(), session, dry_run=False))
+    assert summary.reused == ["jonas.lund"] and summary.subjects_set == ["jonas.lund"]
+    assert session.exec(select(User)).one().subject == "kc-jonas"
+
+
+def test_a_conflict_alone_fails_the_run(keycloak, session, monkeypatch, tmp_path):
+    from app.auth import authz_server_admin
+    from app.models import database
+
+    keycloak.add_user("jonas.lund", "jonas@elsewhere.test", user_id="kc-x")
+    export = tmp_path / "export.json"
+    export.write_text(json.dumps([{"username": "jonas.lund", "email": "jonas.lund@firebim.test"}]))
+    monkeypatch.setattr(authz_server_admin, "get_auth_server_admin", keycloak.admin)
+    monkeypatch.setattr(database, "engine", session.get_bind())
+    assert migration.main([str(export)]) == 1
+    assert _writes(keycloak) == []
 
 
 def test_migration_needs_the_admin_group(keycloak, session, monkeypatch):

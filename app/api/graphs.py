@@ -5,8 +5,9 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlmodel import Session, select
 
-from app.auth.jwt import get_current_active_user
-from app.auth.scopes import RULES_READ, RULES_WRITE, ScopePolicy
+from app.auth.jwt import get_current_active_user, get_current_principal
+from app.auth.principal import Principal
+from app.auth.scopes import MODELS_READ, RULES_READ, RULES_WRITE, ScopePolicy, require_scope
 from app.checks.assertions import answered_graph_id, apply_assertions
 from app.checks.schema_service import extract_graph_schema_payload
 from app.core.config import settings
@@ -37,7 +38,8 @@ logger = logging.getLogger(__name__)
 # Every endpoint requires an authenticated user, except the probe on `public_router` (included before `router`
 # so `/graphs/health` is not captured by `/graphs/{graph_id}`).
 # Graphs are covered by the rules scopes (design: "rules, rule builder workspaces, graphs"). Extracting a schema only
-# reads; publishing, answering (publishes an answered copy) and deleting write.
+# reads; publishing, answering (publishes an answered copy) and deleting write. The graphs of the user's IFC models are
+# model data: they are listed and served only to a principal that also holds models:read.
 scope_policy = ScopePolicy(RULES_READ, RULES_WRITE, read_only=[("POST", "/graphs/extract-schema")])
 router = APIRouter(
     prefix="/graphs", tags=["graphs"], dependencies=[Depends(get_current_active_user), Depends(scope_policy)]
@@ -61,15 +63,21 @@ def graphs_health() -> GraphsHealthResponse:
 
 @router.get("", response_model=GraphListResponse)
 def list_graphs(
-    db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    principal: Principal = Depends(get_current_principal),
 ) -> GraphListResponse:
     try:
         # 1. Fetch legacy TTL graphs from repository
         items = repo.list_graphs()
         graph_items = [GraphListItem(**item) for item in items]
 
-        # 2. Fetch the current user's IFC models from SQL database
-        ifc_models = db.exec(select(IfcModel).where(IfcModel.user_id == current_user.id)).all()
+        # 2. The current user's IFC models, for a principal that may read them
+        ifc_models = (
+            db.exec(select(IfcModel).where(IfcModel.user_id == current_user.id)).all()
+            if principal.has_scope(MODELS_READ)
+            else []
+        )
         for model in ifc_models:
             graph_items.append(
                 GraphListItem(
@@ -203,13 +211,17 @@ def delete_graph(graph_id: str) -> GraphDeleteResponse:
 
 @router.get("/{graph_id}", response_model=GraphFetchResponse)
 def fetch_graph(
-    graph_id: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)
+    graph_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    principal: Principal = Depends(get_current_principal),
 ) -> GraphFetchResponse:
-    # 1. Check if it's an IFC model ID (samples are only served to the model's owner)
+    # 1. Check if it's an IFC model ID (samples are only served to the model's owner, with models:read)
     ifc_model = db.exec(select(IfcModel).where(IfcModel.id == graph_id)).first()
     if ifc_model and ifc_model.user_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Building graph not found: {graph_id}")
     if ifc_model:
+        require_scope(principal, MODELS_READ)
         sampling_service = SamplingService(db)
         sampled_data = sampling_service.get_sampled_graph(graph_id)
         return GraphFetchResponse(

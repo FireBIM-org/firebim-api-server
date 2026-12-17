@@ -70,7 +70,7 @@ class AppUpdate(BaseModel):
     web_origins: list[str] | None = Field(default=None, max_length=MAX_URIS)
     post_logout_redirect_uris: list[str] | None = Field(default=None, max_length=MAX_URIS)
     device_flow: bool | None = None
-    # Asking for an approval-tier scope that was not approved sends an approved app back to review.
+    # An approval-tier scope that was not approved takes effect only after an approval request and a review.
     scopes: list[str] | None = Field(default=None, max_length=MAX_SCOPES)
     homepage_url: str | None = Field(default=None, max_length=500)
     privacy_policy_url: str | None = Field(default=None, max_length=500)
@@ -93,8 +93,11 @@ class App(BaseModel):
     # Approval-tier scopes granted in review.
     approved_scopes: list[str]
     status: AppStatus
-    # Approved at least once: no "unverified" warning on the consent screen and no user cap.
+    # Approved, and not changed materially since: no "unverified" warning on the consent screen, no user cap, and the
+    # approved scopes are in effect.
     verified: bool
+    # Changes with every change of a reviewed field, a submitted request and a decision; approve and reject name it.
+    review_version: int
     user_count: int
     # Users an unverified app may have; null once approved.
     user_cap: int | None
@@ -178,12 +181,16 @@ class Organization(BaseModel):
 
 
 class AppApproval(BaseModel):
+    # The app's review_version the reviewer looked at; a stale one gets 409 STALE_REVIEW.
+    review_version: int
     # The approval-tier scopes granted (the full set; previously granted ones not listed are withdrawn).
     scopes: list[str] = Field(default_factory=list, max_length=MAX_SCOPES)
     note: str | None = Field(default=None, max_length=2000)
 
 
 class AppRejection(BaseModel):
+    # The app's review_version the reviewer looked at; a stale one gets 409 STALE_REVIEW.
+    review_version: int
     note: str = Field(min_length=1, max_length=2000)
 
 
