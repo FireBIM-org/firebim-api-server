@@ -5,6 +5,8 @@ import os
 import sys
 from pathlib import Path
 
+from format_openapi import canonical
+
 ROOT_DIR = Path(__file__).resolve().parent.parent
 
 
@@ -39,8 +41,8 @@ def main() -> int:
     print("Generating OpenAPI schema...")
     openapi_schema = app.openapi()
 
-    with open(ROOT_DIR / "openapi.json", "w", encoding="utf-8") as f:
-        json.dump(openapi_schema, f, indent=2)
+    # The canonical form (scripts/format_openapi.py), which the webapp's copy of the spec keeps.
+    (ROOT_DIR / "openapi.json").write_text(canonical(json.dumps(openapi_schema)), encoding="utf-8")
 
     print("OpenAPI schema generated and saved to openapi.json")
     return 0

@@ -132,7 +132,7 @@ To update `openapi.json` run:
 make openapi
 ```
 
-Always run this before committing if making changes to the API.
+Always run this before committing if making changes to the API. CI regenerates the file and fails if it differs from the committed one.
 
 ### Lint and format
 

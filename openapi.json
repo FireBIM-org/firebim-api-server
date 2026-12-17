@@ -14237,7 +14237,7 @@
             },
             "type": "array",
             "title": "Partial Properties",
-            "description": "Covered, but not on every instance \u2014 the rule will ask the user for the others"
+            "description": "Covered, but not on every instance — the rule will ask the user for the others"
           },
           "associations": {
             "items": {
@@ -14255,7 +14255,7 @@
           "complete"
         ],
         "title": "LexiconProfileGraphCoverageResponse",
-        "description": "Which of a profile's requirements a stored graph can satisfy.\n\nEvaluated on the graph with the selected ontologies' schema merged (sub-classes count as the target class,\n`partOf` follows `hasSubitem` backwards \u2026), so sequence paths are followed the way the rule engine follows them.\nA property is *covered* when at least one instance of the target class has a value at the end of the path;\n`instances` / `with_value` on each entry say how many. `profile_id` is \"derived\" for an unsaved profile."
+        "description": "Which of a profile's requirements a stored graph can satisfy.\n\nEvaluated on the graph with the selected ontologies' schema merged (sub-classes count as the target class,\n`partOf` follows `hasSubitem` backwards …), so sequence paths are followed the way the rule engine follows them.\nA property is *covered* when at least one instance of the target class has a value at the end of the path;\n`instances` / `with_value` on each entry say how many. `profile_id` is \"derived\" for an unsaved profile."
       },
       "LexiconProfileListResponse": {
         "properties": {
@@ -14699,7 +14699,7 @@
           "property_path"
         ],
         "title": "LexiconPropertyRequirement",
-        "description": "A fact the graph has to hold for a target so the rule can decide (rule elements v2 aware).\n\n`property_path` may be a sequence path (`fbo-dk:partOf/fbo-dk:FunctionType`): `steps` are its expanded IRIs, `via`\nthe relation prefix (None for a direct property) and `property` the last step \u2014 the term the fact is stored under.\n`aggregates` lists the aggregate functions a derive element applies over the path (count, sum, min, max \u2026)."
+        "description": "A fact the graph has to hold for a target so the rule can decide (rule elements v2 aware).\n\n`property_path` may be a sequence path (`fbo-dk:partOf/fbo-dk:FunctionType`): `steps` are its expanded IRIs, `via`\nthe relation prefix (None for a direct property) and `property` the last step — the term the fact is stored under.\n`aggregates` lists the aggregate functions a derive element applies over the path (count, sum, min, max …)."
       },
       "LexiconReconstructionRequest": {
         "properties": {
