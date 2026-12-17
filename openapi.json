@@ -2547,6 +2547,149 @@
               }
             }
           }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "ontology_family": {
+                    "default": "fbo",
+                    "minLength": 1,
+                    "title": "Ontology Family",
+                    "type": "string"
+                  },
+                  "country": {
+                    "minLength": 2,
+                    "title": "Country",
+                    "type": "string"
+                  },
+                  "version": {
+                    "default": "latest",
+                    "minLength": 2,
+                    "title": "Version",
+                    "type": "string"
+                  },
+                  "selected_ontologies": {
+                    "items": {
+                      "$ref": "#/components/schemas/LexiconSelectedOntology"
+                    },
+                    "title": "Selected Ontologies",
+                    "type": "array"
+                  },
+                  "canonical_target_ontology": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/LexiconSelectedOntology"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "rule_id": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Rule Id"
+                  },
+                  "rule_ids": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "title": "Rule Ids",
+                    "type": "array"
+                  },
+                  "rule": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/RuleDraft"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "rules": {
+                    "items": {
+                      "$ref": "#/components/schemas/RuleDraft"
+                    },
+                    "title": "Rules",
+                    "type": "array"
+                  },
+                  "graph_id": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Optional stored building graph: when given, the response also says which of the profile's requirements that graph can satisfy (graph_coverage), without saving the profile first",
+                    "title": "Graph Id"
+                  },
+                  "name": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Name"
+                  },
+                  "description": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Description"
+                  },
+                  "keywords": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "title": "Keywords",
+                    "type": "array"
+                  },
+                  "profile": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/LexiconExecutionProfile"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "rule_profiles": {
+                    "items": {
+                      "$ref": "#/components/schemas/LexiconExecutionProfile"
+                    },
+                    "title": "Rule Profiles",
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "country"
+                ],
+                "title": "LexiconProfileCreateRequest",
+                "type": "object"
+              }
+            }
+          }
         }
       },
       "get": {
@@ -2736,6 +2879,117 @@
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
                 }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "name": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Name"
+                  },
+                  "description": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Description"
+                  },
+                  "keywords": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Keywords"
+                  },
+                  "selected_ontologies": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "$ref": "#/components/schemas/LexiconSelectedOntology"
+                        },
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Selected Ontologies"
+                  },
+                  "canonical_target_ontology": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/LexiconSelectedOntology"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "rule_ids": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Rule Ids"
+                  },
+                  "profile": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/LexiconExecutionProfile"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "rule_profiles": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "$ref": "#/components/schemas/LexiconExecutionProfile"
+                        },
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Rule Profiles"
+                  }
+                },
+                "title": "LexiconProfileUpdateRequest",
+                "type": "object"
               }
             }
           }
