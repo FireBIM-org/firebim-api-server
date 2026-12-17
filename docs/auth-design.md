@@ -16,7 +16,7 @@ FireBIM replaces Authentik with Keycloak as its single OAuth 2.0 and OpenID Conn
 | Third-party apps | Self-service registration with limits; manual approval lifts them |
 | First-party-only functions | Guarded by a scope that only the official web client can obtain, and only after a one-time code |
 | Company login | Keycloak Organizations; each company is onboarded manually, with an OIDC identity provider |
-| Migration from Authentik | The existing users are recreated in Keycloak and reset their passwords |
+| Migration from Authentik | The existing users are recreated in Keycloak and keep their passwords |
 | Not built now | Workload identity federation, self-service company onboarding, personal access tokens, API keys, an SDK |
 
 Keycloak was chosen after a review of open-source alternatives in December 2026; see "Why Keycloak".
@@ -144,7 +144,7 @@ Scopes limit what a client may do, and the API server decides what a principal m
 | Principal | Owned by | Permissions | Stops working when |
 | --- | --- | --- | --- |
 | User | Themselves | Their own roles and memberships | The user is disabled |
-| Personal service account | A user | Inherited from the owner | The owner is disabled or leaves the company |
+| Personal service account | A user | Inherited from the owner | The owner is deactivated |
 | Organization service account | An organization | Roles assigned explicitly | The organization removes it; it survives people leaving |
 
 Organization service accounts are the ones intended for CI.
@@ -238,9 +238,9 @@ A self-service page must keep the proof of domain control.
 When a company removes someone at its identity provider, new sign-ins fail at once. Two things end the access they already have:
 
 - **The sign-in age rule:** a sign-in through a company's provider is accepted for 24 hours; see below. After that the user has to pass through the company's provider again, which refuses them.
-- **Disabling the account in Keycloak:** its tokens are no longer renewed, so access ends when the current access token expires, at most 5 minutes later.
+- **Deactivating the user in FireBIM:** the admin page's Deactivate also disables the Keycloak account and stops the user's personal service accounts. Tokens are no longer renewed, so access ends when the current access token expires, at most 5 minutes later.
 
-Disable an account, never delete it. A deleted account that signs in again gets a new Keycloak ID, and the API refuses it with `ACCOUNT_NOT_LINKED`. The repair is described under "What ties a user to their data".
+Deactivate an account, never delete it. A deleted account that signs in again gets a new Keycloak ID, and the API refuses it with `ACCOUNT_NOT_LINKED`. The repair is described under "What ties a user to their data".
 
 ### Sign-in age for company users
 
@@ -277,7 +277,7 @@ Developers register apps themselves on a developer page and get limited access a
 - The developer page lives in the official web app. The API server creates the client in Keycloak through the supported Admin REST API, using a narrowly scoped service account.
 - Every app has an accountable owner, a user or an organization. Anonymous dynamic client registration (RFC 7591) therefore stays off. Two of Keycloak's High-severity advisories in 2026 are in dynamic client registration, which supports keeping it off.
 - The developer chooses the client type, the redirect URIs and the scopes.
-- Redirect URIs must use HTTPS, or HTTP on a loopback address. Wildcards, fragments and private-use schemes are refused. Loopback HTTP is allowed for confidential apps too, for server-side apps under development.
+- Redirect URIs must use HTTPS, or HTTP on a loopback address. Wildcards, fragments and private-use schemes are refused. Loopback HTTP is allowed for confidential apps too, for server-side apps under development; an approved confidential app must use HTTPS only.
 - The same page creates service accounts and registers their keys.
 - **Owner field:** an organization the user belongs to but does not administer is listed as a locked option that cannot be chosen, with the reason. Organization admin is granted by a FireBIM administrator through the API (`PUT /admin/organizations/{org_id}/admins/{user_id}`); there is no page for it yet.
 - A confidential app's secret can be replaced; the old one stops working at once. Replacing a service account's keys replaces all of them, so a rollover means registering the old and new key together first.
@@ -321,6 +321,7 @@ As built, the approval request collects the homepage, privacy policy, support co
 ### After approval
 
 - Approval covers a specific set of scopes. Adding scopes later triggers a new review.
+- A change to a reviewed detail of an approved app (name, logo, homepage, privacy policy, redirect URIs, web origins) makes it unverified again until it is reviewed.
 - Any app can be suspended. Suspension disables the client and revokes its tokens.
 
 ### What users see
@@ -480,7 +481,7 @@ Worked examples for each flow are in the `firebim-examples` repository, written 
 
 ## Migration from Authentik
 
-The existing users are recreated in Keycloak by a script, keep all their data, and set a new password on their first sign-in. Passwords are not transferred.
+The existing users are recreated in Keycloak by a script and keep all their data and their password. At the first sign-in Keycloak asks them to confirm their address.
 
 ### What ties a user to their data
 
@@ -493,12 +494,12 @@ The existing users are recreated in Keycloak by a script, keep all their data, a
 ### Steps
 
 1. Rehearse the whole procedure in staging, on `auth.staging.firebim.org`.
-2. Export the users from Authentik: username, email, name, active flag and admin-group membership.
+2. Export the users from Authentik: username, email, name, active flag, admin-group membership, the subject Authentik issued and the stored password hash. The file is handled as a secret and deleted after the migration.
 3. A database migration adds the `subject` column to `users`. The old `authentik_sub` column becomes optional and stays until Authentik is removed.
-4. The script `scripts/migrate_authentik_users.py` creates each user in Keycloak through its admin API, without a password, and writes the new Keycloak user ID to `subject`, matched by username. It has a dry-run mode and can be run again safely.
+4. The script `scripts/migrate_authentik_users.py` plans every user before it writes anything, and stops without writing on any conflict. It then creates each user in Keycloak through its admin API, with the password hash from Authentik, and writes the new Keycloak user ID to `subject`, matched by Authentik's subject or else by username. It has a dry-run mode and can be run again safely.
 5. Admin access moves across: the script adds administrators to the Keycloak group `firebim-admins`, which reaches the API in the `groups` claim, and marks them to set up a one-time code at their first sign-in.
 6. Cutover happens in a maintenance window. Authentik is taken off the hostname, Keycloak takes it over, and the new API server and web app are deployed. Everyone is signed out.
-7. Each user gets a manual email asking them to choose "Forgot password" on the sign-in page. Completing the reset shows they control the address. The script prints the list of users to email.
+7. Each user gets a manual email. Those whose password was carried over sign in with it and confirm their address through one mail from Keycloak. The others choose "Forgot password" on the sign-in page, and completing the reset shows they control the address. The script prints both lists.
 8. Authentik and its database are kept as a backup for a few weeks, then removed.
 
 ### What the implementation added
@@ -507,12 +508,13 @@ The existing users are recreated in Keycloak by a script, keep all their data, a
 - **Usernames become email addresses:** Keycloak uses the email address as the username, and the API copies it at the user's first sign-in. Only display and the admin user list's search and sort use the username; data and ownership follow `users.id`.
 - **Admin lists in configuration are gone:** the settings that listed admin subjects and emails are removed, so nothing there needs replacing.
 - **Names are carried over:** Authentik holds one name field, and Keycloak wants a first and a last name. The script splits at the last space, which is the rule Keycloak itself applies to names from an identity provider. A one-word name becomes the first name only. An account that already exists in Keycloak gets a name only if it has neither.
-- **A migrated user's first sign-in takes one mail:** the script marks the address verified on every account it creates, because the reset mail proves the address and nobody can sign in to the account before it. The reset mail leads to "Update password". A user with a full name is then signed in; one with a one-word name or none is asked for the missing part first.
-- **Accounts that already exist in Keycloak keep their state:** if such an account's address is unverified, the reset link first asks the user to verify it, which sends a second mail.
+- **A migrated user's first sign-in takes one mail:** Authentik did not verify addresses. An account with a carried-over password starts unverified, and Keycloak sends one verification mail at the first sign-in. An account without one starts verified and gets one reset mail, which proves the address. A user with a one-word name or none is asked for the missing part first.
+- **Keycloak replaces the imported hash:** at the first sign-in it stores the password again in its own format.
+- **Accounts that already exist in Keycloak:** the script reuses one only when its address matches and is verified, and it never writes a password to it. Anything else is a conflict that the operator settles before anything is written.
 
-### Why passwords are not transferred
+### How passwords are carried over
 
-Keycloak can import hashed passwords, but that means reading the hashes out of Authentik's database and converting their format. A reset is simpler and carries less risk.
+Authentik stores passwords as PBKDF2 with SHA-256, a format Keycloak can import as it is. Only that format is carried over. An account with another format, or without a usable password, takes the "Forgot password" path.
 
 ### Hostnames
 
