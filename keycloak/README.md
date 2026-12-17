@@ -15,8 +15,8 @@ Keycloak version: 26.8.x, the stock image with no extensions.
 
 `docker/keycloak/Dockerfile` builds the image every environment runs: the stock image (version in its
 `KEYCLOAK_VERSION`), the login theme, and the build options applied ahead of time: PostgreSQL, the health and metrics
-endpoints, and SAML identity providers switched off ("SAML identity providers" below). Build it from the repository
-root:
+endpoints, user event metrics, and SAML identity providers switched off ("SAML identity providers" below). Build it
+from the repository root:
 
 ```bash
 docker build -f docker/keycloak/Dockerfile -t firebim-keycloak .
@@ -28,6 +28,13 @@ its public URL (`KC_HOSTNAME`) and, behind a proxy that ends TLS, `KC_HTTP_ENABL
 public. CI publishes it as `ghcr.io/firebim-org/firebim-api-server/keycloak`, tagged like the API image
 (`sha-<commit>`). docker-compose builds the same image and runs it with `start-dev`, with the theme mounted so changes
 show without a rebuild.
+
+The management port (9000) serves `/health/*` and `/metrics`. `/metrics` includes `keycloak_user_events_total` with
+the labels `realm`, `event` and `error`, for example failed sign-ins as `event="login"` with
+`error="invalid_user_credentials"`. The counters are per instance and reset at a restart. Switching user event metrics
+on is a build option; which events are counted (`KC_EVENT_METRICS_USER_EVENTS`, default all) and which extra labels
+are added (`KC_EVENT_METRICS_USER_TAGS`, default `realm`) are run-time options. Do not add `clientId` or `idp`: each
+adds a label value per app or provider.
 
 ## Provisioning
 
