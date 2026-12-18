@@ -1,0 +1,18 @@
+/* FireBIM colours on top of keycloak.v3 (PatternFly 5): the orange of the login theme's css/firebim.css. PatternFly
+   components pick the --dark-100 colour on light backgrounds and the --light-100 one on the dark header and sidebar, so
+   both are set as well as the plain ones. */
+:root {
+    --pf-v5-global--primary-color--100: #ea580c;
+    --pf-v5-global--primary-color--200: #c2410c;
+    --pf-v5-global--primary-color--dark-100: #ea580c;
+    --pf-v5-global--primary-color--light-100: #fb923c;
+    --pf-v5-global--link--Color: #c2410c;
+    --pf-v5-global--link--Color--hover: #9a3412;
+    --pf-v5-global--link--Color--dark: #c2410c;
+    --pf-v5-global--link--Color--dark--hover: #9a3412;
+    --pf-v5-global--link--Color--light: #fb923c;
+    --pf-v5-global--link--Color--light--hover: #fdba74;
+    --pf-v5-global--active-color--100: #ea580c;
+    --pf-v5-global--active-color--300: #fb923c;
+    --pf-v5-global--active-color--400: #fb923c;
+}

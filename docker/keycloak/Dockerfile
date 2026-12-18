@@ -1,4 +1,4 @@
-# Keycloak for the firebim realm: the stock image with the FireBIM login theme and the build options applied ahead of
+# Keycloak for the firebim realm: the stock image with the FireBIM login and account themes and the build options applied ahead of
 # time, so the server starts with `start --optimized`. Build context: the repository root. Metrics include
 # keycloak_user_events_total (user events such as failed sign-ins, labelled by realm, event and error only).
 ARG KEYCLOAK_VERSION=26.8.3
