@@ -7,9 +7,10 @@ issuer, audience, expiry, asymmetric algorithms) in one of two forms:
 - ``Authorization: DPoP <token>`` plus a ``DPoP`` proof header for tokens bound to a key (``cnf.jkt``, RFC 9449,
   app/auth/dpop.py). A bound token sent as Bearer, and a DPoP-scheme token without ``cnf``, are refused.
 
-It then resolves the principal (app/auth/principal.py), stores it on ``request.state.principal`` and returns the
-principal's local user, so routes that only need the user keep depending on ``get_current_active_user``. Routes that
-check scopes or roles use ``get_current_principal`` (directly or through app/auth/scopes.py and app/auth/admin.py).
+A company sign-in that is too old is refused (app/auth/sign_in_age.py). It then resolves the principal
+(app/auth/principal.py), stores it on ``request.state.principal`` and returns the principal's local user, so routes
+that only need the user keep depending on ``get_current_active_user``. Routes that check scopes or roles use
+``get_current_principal`` (directly or through app/auth/scopes.py and app/auth/admin.py).
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ from app.auth.dpop import PROOF_ALGORITHMS, DPoPProofError, verify_dpop_proof
 from app.auth.oidc import decode_access_token, get_jwks_client
 from app.auth.owner_status import require_enabled_owner
 from app.auth.principal import Principal, PrincipalKind, resolve_principal
+from app.auth.sign_in_age import sign_in_age_denial
 from app.core.config import settings
 from app.core.errors import ApiError
 from app.models.database import get_db
@@ -185,6 +187,9 @@ async def get_current_user(
 ) -> User:
     """Authenticate the request, store its Principal on ``request.state.principal`` and return its local user."""
     claims, scheme = await verify_request_token(request)
+    denial = sign_in_age_denial(claims, scheme)
+    if denial is not None:
+        raise denial
     principal = resolve_principal(db, claims, token_scheme=scheme)
     if principal.kind is PrincipalKind.PERSONAL_SERVICE_ACCOUNT:
         await require_enabled_owner(principal.user)
