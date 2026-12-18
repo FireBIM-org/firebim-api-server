@@ -69,6 +69,7 @@ ERROR_CODES: tuple[str, ...] = (
     "PAYLOAD_TOO_LARGE",
     "PUBLIC_CLIENT",
     "RATE_LIMITED",
+    "REAUTH_REQUIRED",
     "RECONCILE_FAILED",
     "RECONCILE_IN_PROGRESS",
     "SCOPE_NOT_REQUESTED",
@@ -129,7 +130,10 @@ def error_response(description: str, headers: dict[str, Any] | None = None) -> d
 
 RESPONSES: dict[str, dict[str, Any]] = {
     "Unauthorized": error_response(
-        "Missing, invalid or expired access token or DPoP proof (`UNAUTHORIZED`). Sign in again or renew the token.",
+        "Missing, invalid or expired access token or DPoP proof (`UNAUTHORIZED`): renew the token or sign in again. "
+        "`REAUTH_REQUIRED`: the company sign-in is older than the API allows; renewing the token does not help, sign "
+        "in through the company again within `max_age` seconds (also in the body). RFC 9470 challenge in "
+        "`WWW-Authenticate`.",
         {"WWW-Authenticate": {**_HEADER_WWW_AUTHENTICATE, "required": True}},
     ),
     "Forbidden": error_response(
