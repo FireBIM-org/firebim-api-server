@@ -46,6 +46,7 @@ from app.schemas.checks import (
     CheckRunEngineInfo,
     CheckRunRequest,
     CheckRunSummary,
+    ChecksHealthResponse,
     CheckSimpleRunResponse,
     CheckTargetResult,
     CheckTargetTraceStep,
@@ -347,7 +348,7 @@ def _build_compatibility_response(
     )
 
 
-@public_router.get("/health")
+@public_router.get("/health", response_model=ChecksHealthResponse)
 def checks_health():
     selector = CheckSolverSelector(default_mode=settings.CHECKS_SOLVER)
     return {

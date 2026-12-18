@@ -4,6 +4,7 @@ import logging
 import httpx
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from sqlalchemy import text
 
 from app.auth.oidc import internal_base_url
@@ -14,6 +15,22 @@ from app.workers.celery_app import celery_app
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["health"])
+
+
+class HealthResponse(BaseModel):
+    """Body of /health and /readyz (documentation only: the routes return it as a JSONResponse)."""
+
+    # "ok", or "degraded" with status 503
+    status: str
+    # each dependency check's result: "ok", "error" or "no workers responding"
+    checks: dict[str, str]
+
+
+# 200 when every check passes, 503 with the same body when one fails.
+HEALTH_RESPONSES: dict[int | str, dict] = {
+    200: {"model": HealthResponse},
+    503: {"model": HealthResponse, "description": "Service Unavailable"},
+}
 
 # Every dependency check gives up after this many seconds. The checks run concurrently, so /health and /readyz
 # answer within about this long even when a dependency hangs.
@@ -111,13 +128,13 @@ async def livez() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@router.get("/readyz", responses={503: {"description": "Service Unavailable"}})
+@router.get("/readyz", responses=HEALTH_RESPONSES)
 async def readyz() -> JSONResponse:
     """Readiness: the database and object storage are reachable. The authorization server and Celery are deliberately
     excluded, so an outage there does not take the API out of rotation."""
     return _aggregate(await asyncio.gather(_db_check(), _s3_check()))
 
 
-@router.get("/health", responses={503: {"description": "Service Unavailable"}})
+@router.get("/health", responses=HEALTH_RESPONSES)
 async def health() -> JSONResponse:
     return _aggregate(await dependency_checks())

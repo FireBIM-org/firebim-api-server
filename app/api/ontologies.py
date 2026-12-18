@@ -28,6 +28,7 @@ from app.ontologies.sync_jobs import OntologySyncJobNotFoundError, OntologySyncJ
 from app.schemas.ontologies import (
     OntologyDeleteResponse,
     OntologyDictionaryCandidateCreateRequest,
+    OntologyDictionaryCandidateDeleteResponse,
     OntologyDictionaryCandidateListResponse,
     OntologyDictionaryCandidatePublishRequest,
     OntologyDictionaryCandidateResponse,
@@ -368,7 +369,11 @@ def get_dictionary_candidate_summary(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
-@router.get("/candidates/dictionaries/{candidate_id}/json")
+@router.get(
+    "/candidates/dictionaries/{candidate_id}/json",
+    # the uploaded dictionary JSON as it was submitted: free-form
+    responses={200: {"content": {"application/json": {"schema": {"type": "object", "additionalProperties": True}}}}},
+)
 def download_dictionary_candidate_json(
     candidate_id: str,
     current_user=Depends(ontologies_user),
@@ -539,14 +544,14 @@ def publish_dictionary_candidate(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
-@router.delete("/candidates/dictionaries/{candidate_id}")
+@router.delete("/candidates/dictionaries/{candidate_id}", response_model=OntologyDictionaryCandidateDeleteResponse)
 def delete_dictionary_candidate(
     candidate_id: str,
     current_user=Depends(ontologies_user),
-) -> dict[str, object]:
+) -> OntologyDictionaryCandidateDeleteResponse:
     try:
         candidate_repo.delete_candidate(candidate_id, current_user)
-        return {"deleted": True, "candidate_id": candidate_id}
+        return OntologyDictionaryCandidateDeleteResponse(deleted=True, candidate_id=candidate_id)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except OntologyCandidateNotFoundError as exc:

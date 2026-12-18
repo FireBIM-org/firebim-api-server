@@ -1,6 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
 from sqlmodel import Session, select
 
 from app.auth.jwt import get_current_active_user
@@ -9,19 +10,21 @@ from app.core.s3 import BUCKET_NAME, s3_client
 from app.core.uploads import (
     display_filename,
     ensure_upload_size,
+    file_download_responses,
     s3_download_response,
     safe_storage_filename,
     upload_file_to_s3,
 )
 from app.models.database import get_db
 from app.models.models import IdsFile, User
+from app.schemas.ids import IdsFileSummary, IdsFileUploadResponse
 
 # IDS files are covered by the models scopes.
 scope_policy = ScopePolicy(MODELS_READ, MODELS_WRITE)
 router = APIRouter(prefix="/ids-files", tags=["ids-files"], dependencies=[Depends(scope_policy)])
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, response_model=IdsFileUploadResponse)
 async def upload_ids(
     file: UploadFile = File(...), db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)
 ):
@@ -51,7 +54,7 @@ async def upload_ids(
     return {"id": id}
 
 
-@router.get("/{id}")
+@router.get("/{id}", response_model=IdsFileSummary)
 async def get_ids(id: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
     """
     Get metadata for an IDS file by its ID.
@@ -74,7 +77,7 @@ async def get_ids(id: str, db: Session = Depends(get_db), current_user: User = D
     }
 
 
-@router.get("")
+@router.get("", response_model=list[IdsFileSummary])
 async def get_ids_files(db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
     """
     Get all IDS files belonging to the current user.
@@ -92,7 +95,11 @@ async def get_ids_files(db: Session = Depends(get_db), current_user: User = Depe
     ]
 
 
-@router.get("/{id}/download")
+@router.get(
+    "/{id}/download",
+    response_class=StreamingResponse,
+    responses=file_download_responses("application/xml", "The IDS file"),
+)
 async def download_ids(id: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
     """
     Download an IDS file by its ID.
