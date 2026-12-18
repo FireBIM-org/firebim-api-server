@@ -20,7 +20,7 @@ format: ## Format and auto-fix code with ruff
 	uv run ruff check --fix .
 
 openapi: ## Generate openapi.json from the app
-	uv run python scripts/generate_openai.py
+	uv run python scripts/generate_openapi.py
 
 up-build: ## Start all services with build
 	docker compose up -d --build
