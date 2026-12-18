@@ -18,7 +18,7 @@ realm:
   duplicateEmailsAllowed: false
   verifyEmail: true
   resetPasswordAllowed: true
-  rememberMe: false
+  rememberMe: true
   editUsernameAllowed: false
   bruteForceProtected: true
   permanentLockout: false
@@ -33,12 +33,13 @@ realm:
   adminEventsDetailsEnabled: false
   sslRequired: external
   # Access tokens are JWTs of 5 minutes. Refresh tokens rotate on every use and a reused one is refused; they live
-  # within the user session (idle 30 minutes, at most 10 hours), so logout ends them (RFC 10017 section 6.3).
+  # within the user session (idle 30 days, at most 60 days, like offline sessions), so logout ends them (RFC 10017
+  # section 6.3).
   accessTokenLifespan: 300
   revokeRefreshToken: true
   refreshTokenMaxReuse: 0
-  ssoSessionIdleTimeout: 1800
-  ssoSessionMaxLifespan: 36000
+  ssoSessionIdleTimeout: 2592000
+  ssoSessionMaxLifespan: 5184000
   offlineSessionIdleTimeout: 2592000
   offlineSessionMaxLifespanEnabled: true
   offlineSessionMaxLifespan: 5184000
@@ -64,9 +65,11 @@ realm:
     acr.loa.map: '{"pwd":1,"mfa":2}'
 
 # The browser flow is Keycloak 26.8's built-in one (cookie, identity-provider redirector, organization identity-first
-# login, forms) with its conditional OTP replaced by two Level-of-Authentication sub-flows: level 1 is the password,
-# level 2 adds the one-time code and stays valid for 15 minutes. Sub-flow aliases are unique per realm, so they carry a
-# "firebim" prefix. A flow is rebuilt when its definition here changes.
+# login, forms) with its conditional OTP replaced by two Level-of-Authentication sub-flows. Level 1 is the password and
+# stays valid as long as a session can last (ssoSessionMaxLifespan): once a level's max age has passed, a sign-in by
+# the session cookie still succeeds but gets acr "0". Level 2 adds the one-time code and stays valid for 15 minutes.
+# Sub-flow aliases are unique per realm, so they carry a "firebim" prefix. A flow is rebuilt when its definition here
+# changes.
 flows:
   - alias: firebim browser
     description: Browser sign-in with organizations and step-up (level 1 password, level 2 one-time code)
@@ -90,7 +93,7 @@ flows:
             executions:
               - provider: conditional-level-of-authentication
                 requirement: REQUIRED
-                config: {alias: firebim-level-1, config: {loa-condition-level: "1", loa-max-age: "36000"}}
+                config: {alias: firebim-level-1, config: {loa-condition-level: "1", loa-max-age: "5184000"}}
               - {provider: auth-username-password-form, requirement: REQUIRED}
           - subflow: firebim level 2 otp
             requirement: CONDITIONAL
@@ -189,9 +192,9 @@ client_scopes:
       - name: groups
         protocolMapper: oidc-group-membership-mapper
         config: {full.path: "false", claim.name: groups, access.token.claim: "true", id.token.claim: "true", userinfo.token.claim: "true", introspection.token.claim: "true"}
-  - {name: "models:read", tier: open, consent: "Read your IFC models and IDS files", description: "Read IFC models and IDS files"}
+  - {name: "models:read", tier: open, consent: "Read your IFC models, the graphs made from them, and your IDS files", description: "Read IFC models, their graphs and IDS files"}
   - {name: "models:write", tier: open, consent: "Upload, change and delete your IFC models and IDS files", description: "Upload, change and delete IFC models and IDS files"}
-  - {name: "rules:read", tier: open, consent: "Read your rules, rule builder workspaces and graphs", description: "Read rules, rule builder workspaces and graphs"}
+  - {name: "rules:read", tier: open, consent: "Read your rules, rule builder workspaces and published graphs", description: "Read rules, rule builder workspaces and published graphs (the graphs of IFC models also need models:read)"}
   - {name: "rules:write", tier: open, consent: "Create, change and publish rules, workspaces and graphs", description: "Create, change and publish rules, workspaces and graphs"}
   - {name: "checks:run", tier: open, consent: "Run checks and read their results", description: "Run checks and read their results"}
   - {name: "ontologies:read", tier: open, consent: "Read ontologies and lexicon profiles", description: "Read ontologies and the lexicon"}
