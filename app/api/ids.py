@@ -34,7 +34,7 @@ async def upload_ids(
     filename = display_filename(file.filename)
     if not filename.lower().endswith(".ids"):
         raise HTTPException(status_code=400, detail="File must be an .ids (XML) file")
-    ensure_upload_size(file)
+    size_bytes = ensure_upload_size(file)
 
     # Generate a unique ID for the IDS file
     id = str(uuid.uuid4())
@@ -46,7 +46,7 @@ async def upload_ids(
     )
 
     # Create DB entry
-    ids_file = IdsFile(id=id, filename=filename, s3_key=s3_key, user_id=current_user.id)
+    ids_file = IdsFile(id=id, filename=filename, s3_key=s3_key, user_id=current_user.id, size_bytes=size_bytes)
     db.add(ids_file)
     db.commit()
     db.refresh(ids_file)
@@ -74,6 +74,7 @@ async def get_ids(id: str, db: Session = Depends(get_db), current_user: User = D
         "filename": ids_file.filename,
         "created_at": ids_file.created_at,
         "updated_at": ids_file.updated_at,
+        "size_bytes": ids_file.size_bytes,
     }
 
 
@@ -90,6 +91,7 @@ async def get_ids_files(db: Session = Depends(get_db), current_user: User = Depe
             "filename": ids_file.filename,
             "created_at": ids_file.created_at,
             "updated_at": ids_file.updated_at,
+            "size_bytes": ids_file.size_bytes,
         }
         for ids_file in ids_files
     ]

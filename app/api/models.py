@@ -45,7 +45,7 @@ async def upload_model(
     filename = display_filename(file.filename)
     if not filename.lower().endswith(".ifc"):
         raise HTTPException(status_code=400, detail="File must be an IFC (STEP) file")
-    ensure_upload_size(file)
+    size_bytes = ensure_upload_size(file)
 
     # Generate a unique ID for the model
     id = str(uuid.uuid4())
@@ -55,7 +55,14 @@ async def upload_model(
     await upload_file_to_s3(s3_client, bucket=BUCKET_NAME, key=s3_key, file=file, user_id=current_user.id)
 
     # Create DB entry
-    model = IfcModel(id=id, filename=filename, s3_key=s3_key, user_id=current_user.id, processing_status="pending")
+    model = IfcModel(
+        id=id,
+        filename=filename,
+        s3_key=s3_key,
+        user_id=current_user.id,
+        processing_status="pending",
+        size_bytes=size_bytes,
+    )
     db.add(model)
     db.commit()
     db.refresh(model)
@@ -93,6 +100,7 @@ async def get_model(id: str, db: Session = Depends(get_db), current_user: User =
         "updated_at": model.updated_at,
         "status": model.processing_status,
         "task_id": model.task_id,
+        "size_bytes": model.size_bytes,
     }
 
 
@@ -110,6 +118,7 @@ async def get_models(db: Session = Depends(get_db), current_user: User = Depends
             "created_at": model.created_at,
             "updated_at": model.updated_at,
             "status": model.processing_status,
+            "size_bytes": model.size_bytes,
         }
         for model in models
     ]

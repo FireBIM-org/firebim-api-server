@@ -48,6 +48,8 @@ class IfcModelSummary(BaseModel):
     updated_at: datetime | None = None
     # pending, processing, processed or failed
     status: str
+    # bytes of the uploaded file; null for files uploaded before sizes were stored
+    size_bytes: int | None = None
 
 
 class IfcModelDetail(IfcModelSummary):
