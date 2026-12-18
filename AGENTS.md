@@ -21,9 +21,10 @@ Stack: Python 3.13 with `uv` (not pip or Poetry), PostgreSQL + Alembic, RabbitMQ
 
 ## API contract (`openapi.json`)
 
-`openapi.json` is the contract `firebim-webapp` generates its TypeScript types from. It is generated, never edited by hand.
+`openapi.json` is the contract `firebim-webapp` generates its API client from. It is generated, never edited by hand.
 
-- After any change to routes, parameters, request/response schemas or their descriptions, run `make openapi` and commit the regenerated `openapi.json` in the same PR.
+- After any change to routes, parameters, request/response schemas or their descriptions, run `make openapi` and commit the regenerated `openapi.json` in the same PR. CI fails if regenerating changes the file.
+- `make openapi` writes the canonical form (`scripts/format_openapi.py`: 2-space indent, non-ASCII written as itself, trailing newline). The webapp keeps a byte-identical copy and checks it with the same script, so keep the two copies of that script the same.
 - Say in the PR description that the API contract changed, so the webapp can pick it up.
 
 ## Local stack
@@ -49,7 +50,7 @@ Stack: Python 3.13 with `uv` (not pip or Poetry), PostgreSQL + Alembic, RabbitMQ
 ## Operations-owned files
 
 These files are listed in [.github/CODEOWNERS](.github/CODEOWNERS) and need review from their owner:
-`.github/workflows/`, `.github/dependabot.yml`, `docker/`, `.dockerignore`, `k8s/`, `app/api/health.py`, `app/auth/`, `app/core/`, `scripts/generate_openai.py`, `alembic.ini`, `docker-compose.yml`, `Makefile`.
+`.github/workflows/`, `.github/dependabot.yml`, `docker/`, `.dockerignore`, `k8s/`, `app/api/health.py`, `app/auth/`, `app/core/`, `scripts/generate_openai.py`, `scripts/format_openapi.py`, `alembic.ini`, `docker-compose.yml`, `Makefile`.
 
 - Change them only when the task requires it, and say so in the PR description.
 - A new environment variable or service dependency affects production: add it to `.env.example` and call it out in the PR.
