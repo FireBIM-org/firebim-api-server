@@ -19,8 +19,11 @@ company identity providers: every provider linked to an organization of the live
 admin console, is restricted to its organizations' verified email domains, and the run fails for an enabled one that
 cannot be (protect_company_providers).
 
-``--check`` changes nothing and exits non-zero when a provider linked to an organization is not restricted, so it can
-run on a schedule against staging and production.
+Every run also puts the identity provider of the sign-in into every client's access tokens (claim idp, in the built-in
+client scope basic; protect_sign_in_provider_claim), which the API's company sign-in age limit relies on.
+
+``--check`` changes nothing and exits non-zero when a provider linked to an organization is not restricted or the idp
+claim is not set up, so it can run on a schedule against staging and production.
 
 Connection, from the environment:
 
@@ -641,6 +644,51 @@ def protect_company_providers(kc: Admin, realm: str, *, check: bool) -> list[str
     return problems
 
 
+# The identity provider the session was signed in with, as claim idp in every client's access tokens: the API limits
+# the age of a company sign-in by it (app/auth/sign_in_age.py). It sits in Keycloak's built-in client scope basic,
+# which also supplies sub and so is on every client whose tokens the API accepts (it refuses a token without sub); a
+# separate scope could be missing from a client and let its tokens escape the limit. Kept in lightweight access
+# tokens too.
+SIGN_IN_PROVIDER_SCOPE = "basic"
+SIGN_IN_PROVIDER_MAPPER = {
+    "name": "identity provider",
+    "protocol": "openid-connect",
+    "protocolMapper": "oidc-usersessionmodel-note-mapper",
+    "config": {
+        "user.session.note": "identity_provider",
+        "claim.name": "idp",
+        "jsonType.label": "String",
+        "access.token.claim": "true",
+        "lightweight.claim": "true",
+        "introspection.token.claim": "true",
+        "id.token.claim": "false",
+        "userinfo.token.claim": "false",
+    },
+}
+
+
+def protect_sign_in_provider_claim(kc: Admin, realm: str, *, check: bool) -> list[str]:
+    """Make the basic client scope carry SIGN_IN_PROVIDER_MAPPER; ``check`` only reports. Returns the problems."""
+    scope = scopes_by_name(kc, realm).get(SIGN_IN_PROVIDER_SCOPE)
+    if scope is None:
+        return [f"client scope {SIGN_IN_PROVIDER_SCOPE} is missing, so no token carries the idp claim"]
+    path = f"/{realm}/client-scopes/{scope['id']}/protocol-mappers/models"
+    name = SIGN_IN_PROVIDER_MAPPER["name"]
+    current = next((mapper for mapper in kc.get(path) if mapper["name"] == name), None)
+    fields = ("protocolMapper", "config")
+    if current is not None and all(current.get(key) == SIGN_IN_PROVIDER_MAPPER[key] for key in fields):
+        log(f"client scope {SIGN_IN_PROVIDER_SCOPE} puts the sign-in's identity provider into tokens (idp)")
+        return []
+    if check:
+        return [f"client scope {SIGN_IN_PROVIDER_SCOPE}: the mapper {name!r} (claim idp) is missing or changed"]
+    if current is None:
+        kc.call("POST", path, json=SIGN_IN_PROVIDER_MAPPER)
+    else:
+        kc.call("PUT", f"{path}/{current['id']}", json={**SIGN_IN_PROVIDER_MAPPER, "id": current["id"]})
+    log(f"client scope {SIGN_IN_PROVIDER_SCOPE}: mapper {name!r} (claim idp) applied")
+    return []
+
+
 def main(argv: list[str]) -> None:
     check = "--check" in argv
     paths = [Path(arg) for arg in argv if arg != "--check"]
@@ -651,8 +699,10 @@ def main(argv: list[str]) -> None:
     if check:
         # Changes nothing and needs no other variables: the realm's name is all it reads from the files.
         realm = yaml.safe_load(paths[0].read_text(encoding="utf-8"))["realm"]["realm"]
-        print(f"checking the company identity providers of realm {realm} at {kc.base_url}", flush=True)
-        problems = protect_company_providers(kc, realm, check=True)
+        print(f"checking the company sign-in settings of realm {realm} at {kc.base_url}", flush=True)
+        problems = protect_company_providers(kc, realm, check=True) + protect_sign_in_provider_claim(
+            kc, realm, check=True
+        )
     else:
         config = load(paths, env)
         print(f"provisioning realm {config['realm']['realm']} at {kc.base_url}", flush=True)
@@ -670,9 +720,11 @@ def main(argv: list[str]) -> None:
         ensure_identity_providers(kc, realm, config.get("identity_providers", []))
         ensure_users(kc, realm, config.get("users", []), groups)
         ensure_organizations(kc, realm, config.get("organizations", []))
-        problems = protect_company_providers(kc, realm, check=False)
+        problems = protect_company_providers(kc, realm, check=False) + protect_sign_in_provider_claim(
+            kc, realm, check=False
+        )
     if problems:
-        raise ProvisioningError("\n".join(["company identity providers not restricted:", *problems]))
+        raise ProvisioningError("\n".join(["company sign-ins not protected:", *problems]))
     print("check passed" if check else "provisioning done", flush=True)
 
 
