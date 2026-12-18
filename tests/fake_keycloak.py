@@ -59,6 +59,8 @@ class FakeKeycloak:
         self.secrets: dict[str, str] = {}
         self.sa_users: dict[str, dict[str, Any]] = {}
         self.users: dict[str, dict[str, Any]] = {}
+        # The secretData of credentials imported with POST /users, by user id (tests only; Keycloak never shows it).
+        self.imported_secrets: dict[str, list[Any]] = {}
         self.groups: dict[str, dict[str, Any]] = {"group-admins": {"id": "group-admins", "name": "firebim-admins"}}
         self.group_members: dict[str, set[str]] = {}
         self.organizations: dict[str, dict[str, Any]] = {}
@@ -236,7 +238,14 @@ class FakeKeycloak:
             if any(u["username"].lower() == body["username"].lower() for u in self.users.values()):
                 return httpx.Response(409, json={"errorMessage": "User exists with same username"})
             user_id = str(uuid.uuid4())
+            credentials = body.pop("credentials", None) or []
             self.users[user_id] = {**body, "id": user_id}
+            # Like Keycloak: the stored credential's metadata is readable, its secret part is not.
+            self.credentials[user_id] = [
+                {"id": f"{c['type']}-{user_id}", "type": c["type"], "credentialData": c.get("credentialData")}
+                for c in credentials
+            ]
+            self.imported_secrets[user_id] = [c.get("secretData") for c in credentials]
             return httpx.Response(201, headers={"Location": f"{BASE}/users/{user_id}"})
         match = re.fullmatch(r"/users/([^/]+)/credentials(?:/([^/]+))?", path)
         if match:

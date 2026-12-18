@@ -1,6 +1,6 @@
-"""Registration, review and suspension of third-party apps and service accounts (design "Third-party developer
-programme"), shared by the developer and admin routes (app/api/developer.py, app/api/admin_apps.py). Every
-authorization-server call goes through app/auth/authz_server_admin.py.
+"""Registration, review and suspension of third-party apps and service accounts (docs/auth-design.md,
+"Third-party developer programme"), shared by the developer and admin routes (app/api/developer.py,
+app/api/admin_apps.py). Every authorization-server call goes through app/auth/authz_server_admin.py.
 
 Scope rules, by the tier each client scope carries in the authorization server (attribute ``firebim.tier``):
 
