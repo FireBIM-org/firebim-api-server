@@ -207,6 +207,9 @@ abandoned, and `ONTOLOGY_SYNC_TIMEOUT_SECONDS` is the deadline for each whole fe
 `/ids-files`, `/rulebuilder` and the write endpoints of `/ontologies` and `/lexicon`. `/graphs` only lists and
 samples the IFC models of the current user. `GET /livez`, `/readyz`, `/health` and `/build-info` are public.
 
+The design behind this section, with the reasons and the alternatives that were considered, is in
+[docs/auth-design.md](docs/auth-design.md).
+
 ### Access tokens, principals and scopes
 
 The API is a resource server for one OpenID Connect authorization server (Keycloak). It accepts only that server's
