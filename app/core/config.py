@@ -263,8 +263,14 @@ class Settings(BaseSettings):
     SMTP_USERNAME: str = ""
     SMTP_PASSWORD: SecretStr = Field(default=SecretStr(""))
     SMTP_FROM: str = ""
-    # STARTTLS before authenticating; turn off only for a local mail catcher.
     SMTP_STARTTLS: bool = True
+    SMTP_SSL: bool = False
+
+    @model_validator(mode="after")
+    def _check_smtp_transport(self) -> Self:
+        if self.SMTP_SSL and self.SMTP_STARTTLS:
+            raise ValueError("SMTP_SSL and SMTP_STARTTLS are mutually exclusive")
+        return self
 
 
 settings = Settings()

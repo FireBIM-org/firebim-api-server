@@ -308,7 +308,8 @@ An administrator's account is out of the API's reach in Keycloak, so for them th
 | `UNAPPROVED_APP_USER_CAP` | `25` | Distinct users an unapproved app may have |
 | `AUTH_SERVER_ADMIN_URL`, `AUTH_SERVER_TOKEN_URL` | empty | The realm's Admin REST API base and token endpoint |
 | `AUTH_SERVER_ADMIN_CLIENT_ID`, `AUTH_SERVER_ADMIN_CLIENT_SECRET` | `firebim-api-admin`, empty | Client credentials of the admin service account |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_STARTTLS` | empty, `587`, empty, empty, empty, `true` | Mail to users whom company onboarding moved; no mail without `SMTP_HOST` and `SMTP_FROM` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | empty, `587`, empty, empty, empty | Mail to users whom company onboarding moved. Requires `SMTP_HOST` and `SMTP_FROM`. |
+| `SMTP_STARTTLS`, `SMTP_SSL` | `true`, `false` | Use STARTTLS on port 587. For implicit TLS on port 465 set `SMTP_STARTTLS=false` and `SMTP_SSL=true`. Disable both only for local testing. |
 
 ### Developer endpoints
 
