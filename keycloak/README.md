@@ -7,16 +7,16 @@ The `firebim` realm as code, for every environment: docker-compose, the local cl
 | `realm.yaml` | The realm for every environment: settings, scopes and their tiers, the official web client, the API's admin client and its permissions, flows, client policies, social sign-in |
 | `local.yaml` | Local development only: test users and the mock company identity provider. Never apply it to staging or production |
 | `provision.py` | Applies the files through the Admin REST API. Idempotent: run it again after every change |
-| `themes/firebim/` | The login and account themes, built into the Keycloak image |
+| `themes/firebim/` | The login, account and welcome themes, built into the Keycloak image |
 
 Keycloak version: 26.8.x, the stock image with no extensions.
 
 ## Keycloak image
 
 `docker/keycloak/Dockerfile` builds the image every environment runs: the stock image (version in its
-`KEYCLOAK_VERSION`), the login and account themes, and the build options applied ahead of time: PostgreSQL, the health and metrics
-endpoints, user event metrics, and SAML identity providers switched off ("SAML identity providers" below). Build it
-from the repository root:
+`KEYCLOAK_VERSION`), the login, account and welcome themes, and the build options applied ahead of time: PostgreSQL,
+the health and metrics endpoints, user event metrics, and SAML identity providers switched off ("SAML identity
+providers" below). Build it from the repository root:
 
 ```bash
 docker build -f docker/keycloak/Dockerfile -t firebim-keycloak .
@@ -247,6 +247,13 @@ orange, and no template overrides. Opened with `?referrer=firebim-web`, as the w
 Keycloak's own "Back to FireBIM" link in its header, which leads to the client's home URL (`baseUrl`,
 `<FIREBIM_WEB_URL>/`). Keycloak checks the referrer against the client, so the link cannot be pointed elsewhere.
 Tested on 26.8.3: the link stays while moving between the console's pages.
+
+`themes/firebim/welcome` is what `auth.<domain>/` shows: the FireBIM logo and a "Sign in" button to the account
+console. The stock welcome page redirects to the admin console once an admin exists, and `/admin` is not published on
+`auth.<domain>`, so visitors saw an error. The Dockerfile selects the theme (`spi-theme--welcome-theme=firebim` in
+`keycloak.conf`). It extends the stock `keycloak` welcome theme with `redirectToAdmin=false`, keeps its PatternFly 5
+styles and leaves out the form for creating the first admin: every environment creates that one with
+`KC_BOOTSTRAP_ADMIN_*` or `bootstrap-admin`. Tested on 26.8.3 with `start --optimized` and an existing admin.
 
 Keycloak 27 (March 2027) moves the login pages to PatternFly 6 and breaks custom themes: port the login theme's
 `firebim.css` and `login-oauth-grant.ftl` then, and check the account theme's `firebim.css`, which sets PatternFly 5
