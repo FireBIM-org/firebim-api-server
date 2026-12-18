@@ -47,3 +47,4 @@
 /alembic.ini                 @KaareH
 /docker-compose.yml          @KaareH
 /Makefile                    @KaareH
+/scripts/format_openapi.py   @KaareH

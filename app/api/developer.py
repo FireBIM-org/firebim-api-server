@@ -1,5 +1,6 @@
-"""Developer endpoints: register and manage third-party apps and service accounts (design "Third-party developer
-programme"). The API owns registration and approval and creates the clients in the authorization server.
+"""Developer endpoints: register and manage third-party apps and service accounts (docs/auth-design.md,
+"Third-party developer programme"). The API owns registration and approval and creates the clients in the
+authorization server.
 
 All routes need a user signed in through an official client (the developer page lives in the web app); apps and
 service accounts owned by an organization need its organization-admin role (an API role, granted by platform admins)

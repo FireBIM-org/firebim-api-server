@@ -1,6 +1,6 @@
 """Who is calling: the principal resolved from a verified access token.
 
-Three kinds (design "Scopes, principals and first-party-only functions"):
+Three kinds (docs/auth-design.md, "Scopes, principals and first-party-only functions"):
 
 - ``user``: a person signed in through any client. Their local ``users`` row is found by the token's ``sub``
   (``users.subject``) and created on first use.

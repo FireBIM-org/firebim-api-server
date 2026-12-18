@@ -100,6 +100,12 @@ class Settings(BaseSettings):
     # Comma-separated client ids of first-party clients: they need no registration in the app registry and have no
     # user cap.
     OFFICIAL_CLIENT_IDS: str = "firebim-web"
+    # A user who signed in through a company's identity provider must have signed in there within this many seconds,
+    # whatever the client, or gets 401 REAUTH_REQUIRED (app/auth/sign_in_age.py). 0 = no limit.
+    COMPANY_SIGN_IN_MAX_AGE_SECONDS: int = Field(default=86400, ge=0)
+    # Comma-separated aliases of the social sign-in providers (keycloak/realm.yaml); every other identity provider
+    # counts as a company's.
+    SOCIAL_IDENTITY_PROVIDERS: str = "google,microsoft,github"
     # Distinct users an unapproved third-party app may have before new users are refused (APP_USER_CAP_REACHED).
     UNAPPROVED_APP_USER_CAP: int = Field(default=25, ge=0)
     # The authorization server's admin REST API (app/auth/authz_server_admin.py), called with the client credentials
@@ -113,6 +119,11 @@ class Settings(BaseSettings):
     @property
     def official_client_ids(self) -> list[str]:
         return _split_csv(self.OFFICIAL_CLIENT_IDS)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def social_identity_providers(self) -> list[str]:
+        return _split_csv(self.SOCIAL_IDENTITY_PROVIDERS)
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -252,8 +263,14 @@ class Settings(BaseSettings):
     SMTP_USERNAME: str = ""
     SMTP_PASSWORD: SecretStr = Field(default=SecretStr(""))
     SMTP_FROM: str = ""
-    # STARTTLS before authenticating; turn off only for a local mail catcher.
     SMTP_STARTTLS: bool = True
+    SMTP_SSL: bool = False
+
+    @model_validator(mode="after")
+    def _check_smtp_transport(self) -> Self:
+        if self.SMTP_SSL and self.SMTP_STARTTLS:
+            raise ValueError("SMTP_SSL and SMTP_STARTTLS are mutually exclusive")
+        return self
 
 
 settings = Settings()

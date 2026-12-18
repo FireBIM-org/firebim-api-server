@@ -70,6 +70,7 @@ from app.schemas.rules import (
     RuleListResponse,
     RulePublishRequest,
     RulePublishResponse,
+    RulesHealthResponse,
     RuleTermDescriptor,
     RuleTermLocalNameGroup,
     RuleTermPairDescriptor,
@@ -522,7 +523,7 @@ def _assemble_rule(payload: RuleAssembleRequest) -> tuple[dict, dict, list[str]]
     return rule, completeness, errors
 
 
-@public_router.get("/health")
+@public_router.get("/health", response_model=RulesHealthResponse)
 def rules_health():
     test_rule_element = (
         RuleElementBuilder("health_check_rule_element")

@@ -320,6 +320,11 @@ class OntologyDictionaryCandidateResponse(BaseModel):
     candidate: OntologyDictionaryCandidate
 
 
+class OntologyDictionaryCandidateDeleteResponse(BaseModel):
+    deleted: bool
+    candidate_id: str
+
+
 class OntologyDictionaryCandidateListResponse(BaseModel):
     count: int
     candidates: list[OntologyDictionaryCandidateSummary] = Field(default_factory=list)

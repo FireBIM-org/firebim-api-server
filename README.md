@@ -132,7 +132,7 @@ To update `openapi.json` run:
 make openapi
 ```
 
-Always run this before committing if making changes to the API.
+Always run this before committing if making changes to the API. CI regenerates the file and fails if it differs from the committed one.
 
 ### Lint and format
 
@@ -207,6 +207,9 @@ abandoned, and `ONTOLOGY_SYNC_TIMEOUT_SECONDS` is the deadline for each whole fe
 `/ids-files`, `/rulebuilder` and the write endpoints of `/ontologies` and `/lexicon`. `/graphs` only lists and
 samples the IFC models of the current user. `GET /livez`, `/readyz`, `/health` and `/build-info` are public.
 
+The design behind this section, with the reasons and the alternatives that were considered, is in
+[docs/auth-design.md](docs/auth-design.md).
+
 ### Access tokens, principals and scopes
 
 The API is a resource server for one OpenID Connect authorization server (Keycloak). It accepts only that server's
@@ -221,6 +224,43 @@ API replica refuses a proof that any replica has seen. A refused token gets 401 
 both schemes; a missing scope gets 403 with the challenge on the scheme the token came with. When the signing keys
 cannot be fetched the answer is 503 `AUTH_SERVER_UNAVAILABLE` with `Retry-After`, not 401: the token is not at fault,
 and a client should retry rather than sign the user in again.
+
+#### Company sign-ins expire after a day
+
+A user who signs in through a company's identity provider keeps a Keycloak session of up to 30 days idle, and an
+app's offline tokens up to 60 days, which would outlast their removal at the company. In every client's access
+tokens, the claim `idp` names the identity provider the session was signed in with, and `auth_time` gives when. Both
+come from Keycloak's built-in client scope `basic`, to which `keycloak/provision.py` adds the `idp` mapper, and which
+every client has: without it a user token has no `sub`, and the API refuses it. When `idp` is a company's provider (any alias not in `SOCIAL_IDENTITY_PROVIDERS`) and the sign-in is older than
+`COMPANY_SIGN_IN_MAX_AGE_SECONDS` (default 86400; 0 = off), every authenticated route answers 401 `REAUTH_REQUIRED`,
+before any other check (`app/auth/sign_in_age.py`). A token with `idp` but no usable `auth_time` gets the same answer.
+The answer follows RFC 9470:
+
+```
+WWW-Authenticate: DPoP error="insufficient_user_authentication", error_description="A more recent sign-in through your company is required", max_age="86400"
+{"detail": "...", "code": "REAUTH_REQUIRED", "max_age": 86400}
+```
+
+A refresh does not help, because it keeps `auth_time`. The client authorizes again in a top-level page with
+`max_age=<max_age>` and `login_hint=<the user's address>`; the web app does so without the admin scope. While the user is still signed
+in at the company, that passes through the company's provider with no page and keeps the Keycloak session; the old
+refresh token then also yields tokens with the new `auth_time`. Once the company has removed the user, the sign-in
+fails there. Tested on 26.8.3:
+
+- with `prompt=none`, a request with `max_age` past the limit always answers `login_required`, with or without the
+  Keycloak and company cookies;
+- a request for the admin scope with `max_age` asks for a password, which a company user does not have. Sign in again
+  first, then step up;
+- without `login_hint`, a request with `max_age` shows the password page with the address filled in. A company user
+  gets through only with "Restart login" and the address typed again;
+- the device flow ignores `max_age`, `prompt` and `login_hint`, so a device sign-in keeps the browser session's
+  `auth_time`. After a fresh sign-in in the same browser, for example in the web app, a device sign-in is accepted
+  again;
+- an offline token takes the new `auth_time` while the online session it came from is alive, but a Keycloak restart
+  restores the one it was issued with. Plan on authorizing again for a new offline token.
+
+Service accounts (client credentials) and password and social sign-ins are not limited. Every client's tokens show
+the alias of the company's provider in `idp`.
 
 `get_current_user` (`app/auth/jwt.py`) resolves a principal (`app/auth/principal.py`) and routes check it, never raw
 claims:
@@ -268,9 +308,18 @@ An administrator's account is out of the API's reach in Keycloak, so for them th
 | `UNAPPROVED_APP_USER_CAP` | `25` | Distinct users an unapproved app may have |
 | `AUTH_SERVER_ADMIN_URL`, `AUTH_SERVER_TOKEN_URL` | empty | The realm's Admin REST API base and token endpoint |
 | `AUTH_SERVER_ADMIN_CLIENT_ID`, `AUTH_SERVER_ADMIN_CLIENT_SECRET` | `firebim-api-admin`, empty | Client credentials of the admin service account |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_STARTTLS` | empty, `587`, empty, empty, empty, `true` | Mail to users whom company onboarding moved; no mail without `SMTP_HOST` and `SMTP_FROM` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | empty, `587`, empty, empty, empty | Mail to users whom company onboarding moved. Requires `SMTP_HOST` and `SMTP_FROM`. |
+| `SMTP_STARTTLS`, `SMTP_SSL` | `true`, `false` | Use STARTTLS on port 587. For implicit TLS on port 465 set `SMTP_STARTTLS=false` and `SMTP_SSL=true`. Disable both only for local testing. |
 
 ### Developer endpoints
+
+**For app developers: company sign-ins last a day.** When a user signed in through their company's sign-in, the API
+accepts their tokens for `COMPANY_SIGN_IN_MAX_AGE_SECONDS` (24 hours) after that sign-in, whatever the app. After
+that every call answers 401 `REAUTH_REQUIRED` with `WWW-Authenticate: Bearer error="insufficient_user_authentication",
+max_age="86400"` (or the `DPoP` scheme). Refreshing the token does not help, offline tokens included. Send the user
+through the authorization request again with `max_age` from the challenge and `login_hint` set to their address (the
+`email` claim). While they are still signed in at their company, this shows no page. Device-flow and other unattended
+apps cannot do that on their own: for automation, use a service account (client credentials), which is not limited.
 
 `/developer` (tag `developer`) is the API side of the developer page in the web app; it accepts only users signed in
 through an official client. The API creates and changes the clients in Keycloak through its Admin REST API, all calls
@@ -345,8 +394,11 @@ none. Accounts with an unverified address and administrators' accounts are repor
 Run the Alembic migrations first (`uv run alembic upgrade head`): `7c1e4f2a9b10` adds `users.subject`, which
 `create_all` at startup does not add to an existing `users` table. A deployed database without an `alembic_version` table needs
 `uv run alembic stamp d9553d63ba7d` before `uv run alembic upgrade head`. Then, with an Authentik export (a JSON list
-of `{username, email, is_active, is_admin, name, authentik_sub}`; `name` is Authentik's full name and `authentik_sub`
-the subject Authentik put in tokens, both optional, a string or null):
+of `{username, email, is_active, is_admin, name, authentik_sub, password}`, each optional field a string or null):
+
+- `name`: Authentik's full name.
+- `authentik_sub`: the subject Authentik put in tokens.
+- `password`: Authentik's stored password exactly as it is, Django's `algorithm$iterations$salt$hash`.
 
 ```bash
 uv run python scripts/migrate_authentik_users.py export.json --dry-run
@@ -370,9 +422,22 @@ exits 1 and lists the conflicts:
 - Settle each conflict by fixing the export or Keycloak, or in a resolutions file passed as `--resolutions`: a JSON
   object from export username to the Keycloak user id to link, or `"skip"`. Later runs with the same file honour it.
 
-With a clean plan, it creates each user in Keycloak without a password, or reuses the planned account, and adds active
-admins to `ADMIN_GROUP` (an inactive one gets no admin rights). It sets `users.subject` and prints the users to email
-with the "Forgot password" instructions. A rerun after a complete or partial run changes nothing already done.
+With a clean plan, it creates each user in Keycloak, or reuses the planned account, and adds active admins to
+`ADMIN_GROUP` (an inactive one gets no admin rights). It sets `users.subject` and prints the users to email in two
+lists: those who sign in with their existing password, and those who choose "Forgot password". A rerun after a
+complete or partial run changes nothing already done.
+
+**Passwords:**
+
+- **Carried over:** a Django `pbkdf2_sha256` hash, at any iteration count, becomes the new account's password, as an
+  imported Keycloak `pbkdf2-sha256` credential with the same iterations, the salt string's bytes in base64 and the
+  32-byte key. The user signs in with the password they had.
+- **Not carried over:** no password, an unusable one (starting with `!`) or another algorithm. Each is listed per user,
+  and that user takes the "Forgot password" path.
+- **Never written:** a reused account never gets a password from the export, and a rerun never overwrites one. An
+  account the script created with a carried-over password and that is still unverified is recognised on a rerun by
+  that password's algorithm and iteration count.
+- **No hash is shown:** the script never prints or logs a hash, also not in errors.
 It sets the first and last name from `name`, split at the last space as Keycloak splits a single name from an
 identity provider (`Maria dos Santos`: first name `Maria dos`, last name `Santos`); a one-word name is the first name
 only. A reused account gets the names only if it has neither, so a name already in Keycloak is never overwritten.
@@ -380,13 +445,21 @@ only. A reused account gets the names only if it has neither, so a name already 
 the credentials of a temporary client that has `realm-admin` (`AUTH_SERVER_ADMIN_CLIENT_ID`/`_SECRET`): the API's own
 admin client may not add anyone to `ADMIN_GROUP`.
 
-Accounts it creates have their address marked verified: the reset mail proves it, and nobody can sign in to the
-account before that. What a moved user sees (tested on 26.8.3): "Forgot password" sends one mail, "Reset password";
-its link opens "Update password", and after it they are signed in. The realm's user profile requires a first and a
-last name, so a user without both is shown "Update account information" after the new password, with any first name
-already filled in. A user with a full name sees no such page. The summary lists the users without a last name.
-Reused accounts keep their state. One reused through the resolutions file with an unverified address is first asked
-to verify it, which is a second mail, before "Update password".
+What a moved user sees (tested on 26.8.3):
+
+- **With a carried-over password:** the address page, then the password page with their old password. Because nothing
+  has proven the address, the account is created unverified, so "Email verification" follows: a "Verify email" mail,
+  whose link signs them in. An administrator then sets up the one-time code.
+  - On that first sign-in Keycloak re-hashes the password with the realm's own algorithm (argon2 in 26.8).
+  - A wrong password is refused and counted by the brute-force protection, as for any account.
+- **Without one:** the account's address counts as verified, because the reset mail proves it and nobody can sign in
+  before that. "Forgot password" sends one mail, "Reset password"; its link opens "Update password", and after it
+  they are signed in.
+- **Missing names:** the realm's user profile requires a first and a last name. A user without both is shown "Update
+  account information", after the password or the verification, with any first name already filled in. A user with a
+  full name sees no such page. The summary lists the users without a last name.
+- **Reused accounts** keep their state. One reused through the resolutions file with an unverified address is first
+  asked to verify it, which is a second mail, before "Update password".
 
 In a cluster, run both steps as Kubernetes Jobs from the API image, which carries the script, with the API's
 environment, that client's credentials and the export mounted (for example at `/export`):
