@@ -41,7 +41,7 @@
 /app/main.py                 @KaareH
 
 # OpenAPI spec generation (the webapp's API client is generated from its output)
-/scripts/generate_openai.py  @KaareH
+/scripts/generate_openapi.py  @KaareH
 
 # Database migration and local stack configuration, build targets
 /alembic.ini                 @KaareH
