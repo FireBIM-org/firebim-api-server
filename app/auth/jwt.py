@@ -23,7 +23,7 @@ from urllib.parse import quote
 
 import jwt
 from fastapi import Depends, Request
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer, OAuth2AuthorizationCodeBearer
 from sqlmodel import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -40,12 +40,40 @@ from app.models.models import User
 
 logger = logging.getLogger(__name__)
 
-# Only documents the security scheme in OpenAPI; the Authorization header is parsed below (Bearer or DPoP).
+# The security schemes only document authentication in OpenAPI and drive the Authorize dialog of /docs; the
+# Authorization header is parsed below (Bearer or DPoP).
 security = HTTPBearer(
     auto_error=False,
-    description="An access token from the FireBIM authorization server. Tokens bound with DPoP are sent as "
-    "`Authorization: DPoP <token>` with a `DPoP` proof header instead.",
+    description="An access token from the FireBIM authorization server, such as a service account's. Tokens bound "
+    "with DPoP, such as the FireBIM web app's, are sent as `Authorization: DPoP <token>` with a `DPoP` proof header "
+    "instead; the Authorize dialog of /docs cannot make those proofs.",
 )
+
+DOCS_SIGN_IN_SCHEME = "FireBIMSignIn"
+
+
+def docs_sign_in_scheme(client_id: str, issuer_url: str) -> OAuth2AuthorizationCodeBearer | None:
+    """The sign-in button of /docs: Swagger UI signs in with the authorization code flow and PKCE as the public
+    client ``client_id`` and sends the token as Bearer. None without a client id."""
+    if not client_id:
+        return None
+    issuer = issuer_url.rstrip("/")
+    # Keycloak's endpoints under the realm's issuer URL.
+    return OAuth2AuthorizationCodeBearer(
+        authorizationUrl=f"{issuer}/protocol/openid-connect/auth",
+        tokenUrl=f"{issuer}/protocol/openid-connect/token",
+        scheme_name=DOCS_SIGN_IN_SCHEME,
+        description="Sign in with your FireBIM account. Requests then act as you, on your own data. When they start "
+        "answering 401, log out here and authorize again. Managing apps and administration need the FireBIM web app.",
+        auto_error=False,
+    )
+
+
+async def _no_docs_sign_in() -> None:
+    return None
+
+
+docs_sign_in = docs_sign_in_scheme(settings.API_DOCS_CLIENT_ID, settings.OIDC_ISSUER_URL) or _no_docs_sign_in
 
 _DPOP_ALGS = " ".join(PROOF_ALGORITHMS)
 # Retry-After of a 503 when the authorization server's signing keys cannot be fetched.
@@ -182,6 +210,7 @@ async def verify_request_token(request: Request) -> tuple[dict[str, Any], str]:
 
 async def get_current_user(
     request: Request,
+    _docs_token: str | None = Depends(docs_sign_in),
     _credentials: HTTPAuthorizationCredentials | None = Depends(security),
     db: Session = Depends(get_db),
 ) -> User:

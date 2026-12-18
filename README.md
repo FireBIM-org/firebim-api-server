@@ -272,7 +272,8 @@ claims:
 | `organization_service_account` | `service_accounts.subject` = token `sub` | its own user row; only roles assigned to it | suspended |
 
 A client-credentials token (it carries `client_id`) whose subject is not a registered service account is refused
-(`UNREGISTERED_SERVICE_ACCOUNT`). Clients in `OFFICIAL_CLIENT_IDS` need no registration.
+(`UNREGISTERED_SERVICE_ACCOUNT`). Clients in `OFFICIAL_CLIENT_IDS` need no registration, and neither does the
+`/docs` sign-in (`API_DOCS_CLIENT_ID`).
 
 Every authenticated route needs the scope of its router (`app/auth/scopes.py`), or 403 `INSUFFICIENT_SCOPE`:
 
@@ -305,6 +306,7 @@ An administrator's account is out of the API's reach in Keycloak, so for them th
 | `ADMIN_REQUIRED_ACR` | `mfa` | Comma list of `acr` values admin endpoints accept (step-up); empty = no check |
 | `API_PUBLIC_URL` | empty (= the request URL) | Public base URL of the API (scheme and host), for the DPoP `htu` check |
 | `OFFICIAL_CLIENT_IDS` | `firebim-web` | First-party clients: no registration, no user cap, may use `/developer` |
+| `API_DOCS_CLIENT_ID` | empty | Client of the sign-in button on `/docs` (`firebim-api-docs` in `keycloak/realm.yaml`): no registration, no user cap, not first-party. Empty = no button |
 | `UNAPPROVED_APP_USER_CAP` | `25` | Distinct users an unapproved app may have |
 | `AUTH_SERVER_ADMIN_URL`, `AUTH_SERVER_TOKEN_URL` | empty | The realm's Admin REST API base and token endpoint |
 | `AUTH_SERVER_ADMIN_CLIENT_ID`, `AUTH_SERVER_ADMIN_CLIENT_SECRET` | `firebim-api-admin`, empty | Client credentials of the admin service account |

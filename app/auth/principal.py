@@ -209,6 +209,9 @@ def _registered_app(db: Session, client_id: str | None) -> OAuthApp | None:
     """The registered third-party app for ``client_id``; 403 for unknown or suspended third-party clients."""
     if client_id and client_id in settings.official_client_ids:
         return None
+    # The sign-in of /docs is FireBIM's own, like the official clients, but it is not first-party (it gets no DPoP).
+    if client_id and client_id == settings.API_DOCS_CLIENT_ID:
+        return None
     app = db.exec(select(OAuthApp).where(OAuthApp.client_id == client_id)).first() if client_id else None
     if app is None:
         raise _forbidden("This token's client is not a registered FireBIM app", "UNREGISTERED_CLIENT")
