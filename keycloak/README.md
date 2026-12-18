@@ -7,14 +7,14 @@ The `firebim` realm as code, for every environment: docker-compose, the local cl
 | `realm.yaml` | The realm for every environment: settings, scopes and their tiers, the official web client, the API's admin client and its permissions, flows, client policies, social sign-in |
 | `local.yaml` | Local development only: test users and the mock company identity provider. Never apply it to staging or production |
 | `provision.py` | Applies the files through the Admin REST API. Idempotent: run it again after every change |
-| `themes/firebim/` | The login theme, built into the Keycloak image |
+| `themes/firebim/` | The login and account themes, built into the Keycloak image |
 
 Keycloak version: 26.8.x, the stock image with no extensions.
 
 ## Keycloak image
 
 `docker/keycloak/Dockerfile` builds the image every environment runs: the stock image (version in its
-`KEYCLOAK_VERSION`), the login theme, and the build options applied ahead of time: PostgreSQL, the health and metrics
+`KEYCLOAK_VERSION`), the login and account themes, and the build options applied ahead of time: PostgreSQL, the health and metrics
 endpoints, user event metrics, and SAML identity providers switched off ("SAML identity providers" below). Build it
 from the repository root:
 
@@ -26,7 +26,7 @@ Its default command is `start --optimized`. It needs the database (`KC_DB_URL`, 
 its public URL (`KC_HOSTNAME`) and, behind a proxy that ends TLS, `KC_HTTP_ENABLED=true` and `KC_PROXY_HEADERS`.
 `KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true` lets the API and provisioning use an internal URL while the issuer stays
 public. CI publishes it as `ghcr.io/firebim-org/firebim-api-server/keycloak`, tagged like the API image
-(`sha-<commit>`). docker-compose builds the same image and runs it with `start-dev`, with the theme mounted so changes
+(`sha-<commit>`). docker-compose builds the same image and runs it with `start-dev`, with the themes mounted so changes
 show without a rebuild.
 
 The management port (9000) serves `/health/*` and `/metrics`. `/metrics` includes `keycloak_user_events_total` with
@@ -235,9 +235,19 @@ still fails for an enabled SAML provider linked to an organization, as a second 
 Switch the type on again only when a restriction of SAML providers to their organization's verified domains exists,
 provisioning applies it and `--check` checks it, and it passes the takeover cases above with a SAML provider.
 
-## Login theme
+## Themes
 
 `themes/firebim/login` extends `keycloak.v2` (PatternFly 5) with `css/firebim.css` (logo, orange `#ea580c`, slate
-`#334e6a`, light background) and overrides one template, `login-oauth-grant.ftl`, for the "unverified app" warning on
-the consent screen. Keycloak 27 (March 2027) moves the login pages to PatternFly 6 and breaks custom themes: port
-`firebim.css` and `login-oauth-grant.ftl` then.
+`#334e6a`, light background) and the FireBIM favicon, and overrides one template, `login-oauth-grant.ftl`, for the
+"unverified app" warning on the consent screen.
+
+`themes/firebim/account` is the account console (`/realms/firebim/account`, where users change their password and
+two-factor sign-in and withdraw apps): `keycloak.v3` (PatternFly 5) with the FireBIM logo, favicon, page title and
+orange, and no template overrides. Opened with `?referrer=firebim-web`, as the web app's links do, the console shows
+Keycloak's own "Back to FireBIM" link in its header, which leads to the client's home URL (`baseUrl`,
+`<FIREBIM_WEB_URL>/`). Keycloak checks the referrer against the client, so the link cannot be pointed elsewhere.
+Tested on 26.8.3: the link stays while moving between the console's pages.
+
+Keycloak 27 (March 2027) moves the login pages to PatternFly 6 and breaks custom themes: port the login theme's
+`firebim.css` and `login-oauth-grant.ftl` then, and check the account theme's `firebim.css`, which sets PatternFly 5
+variables.

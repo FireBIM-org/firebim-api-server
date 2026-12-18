@@ -11,6 +11,8 @@ realm:
   # The login theme shows the logo in place of this element (themes/firebim/login/resources/css/firebim.css).
   displayNameHtml: '<div class="kc-logo-text"><span>${REALM_DISPLAY_NAME:-FireBIM}</span></div>'
   loginTheme: firebim
+  # The account console (password, two-factor sign-in, approved apps): FireBIM logo, favicon and colours.
+  accountTheme: firebim
   # Email and password sign-in with self-registration, email verification and password reset.
   registrationAllowed: true
   registrationEmailAsUsername: true
@@ -214,6 +216,9 @@ clients:
     directAccessGrantsEnabled: false
     serviceAccountsEnabled: false
     consentRequired: false
+    # The home URL: the account console's "Back to FireBIM" link (opened with ?referrer=firebim-web) and its list of
+    # apps lead here.
+    baseUrl: "${FIREBIM_WEB_URL}/"
     redirectUris: ["${FIREBIM_WEB_URL}/auth/callback"]
     webOrigins: ["${FIREBIM_WEB_URL}"]
     attributes:
