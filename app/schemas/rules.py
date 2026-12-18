@@ -150,12 +150,23 @@ class RulePublishRequest(RuleEnvelope):
 
 
 class RulePublishResponse(BaseModel):
-    published: bool
+    """The result of publishing a rule. A 200 does not mean the rule was stored: check `published`."""
+
+    published: bool = Field(
+        description=(
+            "True when the rule was stored. False when storing it failed: nothing was saved, `success` is false and "
+            "`error` and `message` say why; publishing again may work. A rule with errors is answered with 400."
+        )
+    )
     rule_id: str | None = None
     graph_uri: str | None = None
     entry: str | None = None
     element_count: int = 0
     label: str | None = None
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="Lint warnings about the rule; they never block publishing. Set whether or not it was stored.",
+    )
     success: bool = True
     error: str | None = None
     message: str | None = None

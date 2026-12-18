@@ -474,6 +474,24 @@ def test_validate_endpoint_returns_warnings_and_blocks_cycles(api_client):
     res = api_client.post("/rules/compile", json={"rule": looped})
     assert res.status_code == 400
 
+
+def test_publish_returns_the_lint_warnings(api_client, monkeypatch):
+    from app.api import rules as rules_api
+
+    monkeypatch.setattr(rules_api, "publish_graph_ttl", lambda **kwargs: None)
+    res = api_client.post("/rules/publish", json={"rule": lt_rule()})
+    assert res.status_code == 200 and res.json()["published"] is True, res.text
+    assert any("several derive elements" in w for w in res.json()["warnings"])
+
+    # a rule the API could not store still reports what the lint found
+    def refuse(**kwargs):
+        raise ConnectionError("store down")
+
+    monkeypatch.setattr(rules_api, "publish_graph_ttl", refuse)
+    res = api_client.post("/rules/publish", json={"rule": lt_rule()})
+    assert res.json()["published"] is False
+    assert any("several derive elements" in w for w in res.json()["warnings"])
+
     res = api_client.post("/rules/compile", json={"rule": pair_rule()})
     assert res.status_code == 200
     back = api_client.post("/rules/decompile", json={"ttl": res.json()["ttl"]}).json()["rule"]
