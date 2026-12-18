@@ -100,6 +100,9 @@ class Settings(BaseSettings):
     # Comma-separated client ids of first-party clients: they need no registration in the app registry and have no
     # user cap.
     OFFICIAL_CLIENT_IDS: str = "firebim-web"
+    # Client id of the sign-in button on /docs (Swagger UI; keycloak/realm.yaml, firebim-api-docs). Its tokens need no
+    # registration in the app registry and have no user cap, but it is not first-party. Empty = no sign-in button.
+    API_DOCS_CLIENT_ID: str = ""
     # A user who signed in through a company's identity provider must have signed in there within this many seconds,
     # whatever the client, or gets 401 REAUTH_REQUIRED (app/auth/sign_in_age.py). 0 = no limit.
     COMPANY_SIGN_IN_MAX_AGE_SECONDS: int = Field(default=86400, ge=0)
