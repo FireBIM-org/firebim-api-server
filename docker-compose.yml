@@ -21,8 +21,17 @@ services:
       - BACKEND_CORS_ORIGINS=${BACKEND_CORS_ORIGINS-https://firebim.org,https://www.firebim.org,https://app.firebim.org,https://www.app.firebim.org,http://localhost:3000}
       - CHECKS_SOLVER=${CHECKS_SOLVER-standard}
       - SEED_DEMO_CONTENT=${SEED_DEMO_CONTENT-true}
-      - AUTHENTIK_ISSUER_URL=http://localhost:9080/application/o/firebim/
-      - AUTHENTIK_INTERNAL_URL=http://authentik-server:9000/application/o/firebim/
+      # Keycloak as the browser reaches it (the issuer in tokens) and as the API reaches it inside compose.
+      - OIDC_ISSUER_URL=${OIDC_ISSUER_URL-http://localhost:8180/realms/firebim}
+      - OIDC_INTERNAL_URL=${OIDC_INTERNAL_URL-http://keycloak:8080/realms/firebim}
+      - API_PUBLIC_URL=${API_PUBLIC_URL-http://localhost:8000}
+      - AUTH_SERVER_ADMIN_URL=http://keycloak:8080/admin/realms/firebim
+      - AUTH_SERVER_TOKEN_URL=http://keycloak:8080/realms/firebim/protocol/openid-connect/token
+      - AUTH_SERVER_ADMIN_CLIENT_SECRET=${AUTH_SERVER_ADMIN_CLIENT_SECRET:-local-dev-admin-client-secret}
+      - SMTP_HOST=mailpit
+      - SMTP_PORT=1025
+      - SMTP_FROM=noreply@firebim.test
+      - SMTP_STARTTLS=false
     depends_on:
       postgres:
         condition: service_healthy
@@ -30,8 +39,8 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
-      authentik-server:
-        condition: service_started
+      keycloak-provision:
+        condition: service_completed_successfully
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
@@ -97,9 +106,8 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./docker/initdb:/docker-entrypoint-initdb.d:ro
       # NOTE: Scripts in /docker-entrypoint-initdb.d run only when postgres_data is initialized the first time.
-      # If you added Authentik DB/user creation here and already have an existing postgres_data volume,
-      # you must either recreate the volume (e.g., `docker compose down -v`) or manually provision the
-      # Authentik database and user before starting the stack.
+      # An existing postgres_data volume from before Keycloak has no keycloak database: recreate the volume
+      # (`docker compose down -v`) or run docker/initdb/01-create-keycloak-db.sh against it once.
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
@@ -134,77 +142,62 @@ services:
       - "8025:8025" # Web UI
       - "1025:1025" # SMTP
 
-  authentik-server:
-    image: ghcr.io/goauthentik/server:2026.11
-    command: server
+  # Keycloak from the production image (docker/keycloak/Dockerfile), here in development mode (HTTP, no theme caching,
+  # the theme mounted from keycloak/themes), provisioned by keycloak-provision from keycloak/.
+  keycloak:
+    build:
+      context: .
+      dockerfile: docker/keycloak/Dockerfile
+    command: start-dev
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: keycloak-local-dev
+      # The browser-facing URL; requests from inside compose (http://keycloak:8080) keep their own host.
+      KC_HOSTNAME: http://localhost:8180
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HEALTH_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:-admin}
     ports:
-      - "9080:9000"
-      - "9443:9443"
-    environment:
-      AUTHENTIK_SECRET_KEY: local-dev-secret-key-change-in-production
-      # Required since Authentik 2026.11: the browser-facing URL (host port 9080).
-      AUTHENTIK_WEB__BASE_URL: http://localhost:9080
-      AUTHENTIK_POSTGRESQL__HOST: postgres
-      AUTHENTIK_POSTGRESQL__PORT: 5432
-      AUTHENTIK_POSTGRESQL__NAME: authentik
-      AUTHENTIK_POSTGRESQL__USER: authentik
-      AUTHENTIK_POSTGRESQL__PASSWORD: authentik-local-dev
-      AUTHENTIK_BOOTSTRAP_PASSWORD: "Password123!"
-      AUTHENTIK_BOOTSTRAP_EMAIL: admin@firebim.test
-      AUTHENTIK_EMAIL__HOST: mailpit
-      AUTHENTIK_EMAIL__PORT: 1025
-      AUTHENTIK_EMAIL__USE_TLS: "false"
-      AUTHENTIK_EMAIL__USE_SSL: "false"
-      AUTHENTIK_EMAIL__FROM: noreply@firebim.test
-      AUTHENTIK_EMAIL__TIMEOUT: 10
-      FIREBIM_CLIENT_ID: firebim
-      FIREBIM_CLIENT_SECRET: local-dev-client-secret
-      FIREBIM_REDIRECT_URI: "http://localhost:3000/api/auth/callback/authentik"
-      FIREBIM_LAUNCH_URL: "http://localhost:3000"
+      - "8180:8080"
     volumes:
-      - authentik_media:/media
-      - authentik_templates:/templates
-      - ./blueprints:/blueprints/custom
+      - ./keycloak/themes/firebim:/opt/keycloak/themes/firebim:ro
+    healthcheck:
+      # The image has no curl: ask the management port's readiness endpoint over bash's /dev/tcp.
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q 'UP' <&3"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
     depends_on:
       postgres:
-        condition: service_started
-      mailpit:
-        condition: service_started
+        condition: service_healthy
 
-  authentik-worker:
-    image: ghcr.io/goauthentik/server:2026.11
-    command: worker
+  # Applies keycloak/realm.yaml and keycloak/local.yaml (test users) to Keycloak, then exits. Safe to re-run:
+  # docker compose run --rm keycloak-provision
+  keycloak-provision:
+    image: ghcr.io/astral-sh/uv:python3.13-bookworm-slim
+    command: uv run --script /keycloak/provision.py /keycloak/realm.yaml /keycloak/local.yaml
     environment:
-      AUTHENTIK_SECRET_KEY: local-dev-secret-key-change-in-production
-      # Required since Authentik 2026.11: the browser-facing URL (host port 9080).
-      AUTHENTIK_WEB__BASE_URL: http://localhost:9080
-      AUTHENTIK_POSTGRESQL__HOST: postgres
-      AUTHENTIK_POSTGRESQL__PORT: 5432
-      AUTHENTIK_POSTGRESQL__NAME: authentik
-      AUTHENTIK_POSTGRESQL__USER: authentik
-      AUTHENTIK_POSTGRESQL__PASSWORD: authentik-local-dev
-      AUTHENTIK_BOOTSTRAP_PASSWORD: "Password123!"
-      AUTHENTIK_BOOTSTRAP_EMAIL: "admin@firebim.test"
-      AUTHENTIK_BOOTSTRAP_TOKEN: "dev-api-token-not-for-production"
-      AUTHENTIK_EMAIL__HOST: mailpit
-      AUTHENTIK_EMAIL__PORT: 1025
-      AUTHENTIK_EMAIL__USE_TLS: "false"
-      AUTHENTIK_EMAIL__USE_SSL: "false"
-      AUTHENTIK_EMAIL__FROM: noreply@firebim.test
-      AUTHENTIK_EMAIL__TIMEOUT: 10
-      FIREBIM_CLIENT_ID: firebim
-      FIREBIM_CLIENT_SECRET: local-dev-client-secret
-      FIREBIM_REDIRECT_URI: "http://localhost:3000/api/auth/callback/authentik"
-      FIREBIM_LAUNCH_URL: "http://localhost:3000"
+      KC_URL: http://keycloak:8080
+      KC_ADMIN_USER: admin
+      KC_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:-admin}
+      FIREBIM_WEB_URL: ${FIREBIM_WEB_URL:-http://localhost:3000}
+      AUTH_SERVER_ADMIN_CLIENT_SECRET: ${AUTH_SERVER_ADMIN_CLIENT_SECRET:-local-dev-admin-client-secret}
+      REALM_DISPLAY_NAME: FireBIM (local)
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_FROM: noreply@firebim.test
+      SMTP_AUTH: "false"
+      SMTP_STARTTLS: "false"
+      LOCAL_USER_PASSWORD: ${LOCAL_USER_PASSWORD:-Firebim-Local-1}
+      LOCAL_ADMIN_OTP_SECRET: ${LOCAL_ADMIN_OTP_SECRET-}
     volumes:
-      - authentik_media:/media
-      - authentik_templates:/templates
-      - ./blueprints:/blueprints/custom
+      - ./keycloak:/keycloak:ro
     depends_on:
-      postgres:
-        condition: service_started
-      mailpit:
-        condition: service_started
+      keycloak:
+        condition: service_healthy
 
   pgadmin:
     image: dpage/pgadmin4:latest
@@ -227,5 +220,3 @@ volumes:
   s3_data:
   pgadmin_data:
   rabbitmq_data:
-  authentik_media:
-  authentik_templates:

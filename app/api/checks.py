@@ -17,6 +17,7 @@ except Exception:  # pragma: no cover
     BlindShaclRuleRunner = None
 
 from app.auth.jwt import get_current_active_user
+from app.auth.scopes import CHECKS_RUN, ScopePolicy
 from app.checks.assertions import apply_assertions, open_questions
 from app.checks.compiler import RuleCompiler
 from app.checks.derived import default_derived_graph_uri
@@ -66,7 +67,11 @@ class CheckInputNotFoundError(Exception):
 
 logger = logging.getLogger(__name__)
 # Every endpoint requires an authenticated user, except the probe on `public_router`.
-router = APIRouter(prefix="/checks", tags=["checks"], dependencies=[Depends(get_current_active_user)])
+# Every check route needs checks:run, which covers running checks and reading their results.
+scope_policy = ScopePolicy(CHECKS_RUN, CHECKS_RUN)
+router = APIRouter(
+    prefix="/checks", tags=["checks"], dependencies=[Depends(get_current_active_user), Depends(scope_policy)]
+)
 public_router = APIRouter(prefix="/checks", tags=["checks"])
 
 

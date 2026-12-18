@@ -1,0 +1,314 @@
+# The FireBIM realm for every environment, applied by provision.py (see README.md in this folder).
+#
+# ${NAME} is a required environment variable and ${NAME:-default} an optional one. An item with `when: NAME` is applied
+# only when NAME is set and not empty. Only non-deprecated Keycloak 26.8 Admin REST API fields are used, because
+# Keycloak 27 removes the deprecated ones.
+
+realm:
+  realm: firebim
+  enabled: true
+  displayName: "${REALM_DISPLAY_NAME:-FireBIM}"
+  # The login theme shows the logo in place of this element (themes/firebim/login/resources/css/firebim.css).
+  displayNameHtml: '<div class="kc-logo-text"><span>${REALM_DISPLAY_NAME:-FireBIM}</span></div>'
+  loginTheme: firebim
+  # Email and password sign-in with self-registration, email verification and password reset.
+  registrationAllowed: true
+  registrationEmailAsUsername: true
+  loginWithEmailAllowed: true
+  duplicateEmailsAllowed: false
+  verifyEmail: true
+  resetPasswordAllowed: true
+  rememberMe: true
+  editUsernameAllowed: false
+  bruteForceProtected: true
+  permanentLockout: false
+  failureFactor: 10
+  passwordPolicy: "length(12) and notUsername and notEmail"
+  organizationsEnabled: true
+  # Fine-grained admin permissions (v2) narrow what the API's admin client may change (admin_permissions below).
+  adminPermissionsEnabled: true
+  eventsEnabled: true
+  eventsExpiration: 604800
+  adminEventsEnabled: true
+  adminEventsDetailsEnabled: false
+  sslRequired: external
+  # Access tokens are JWTs of 5 minutes. Refresh tokens rotate on every use and a reused one is refused; they live
+  # within the user session (idle 30 days, at most 60 days, like offline sessions), so logout ends them (RFC 10017
+  # section 6.3).
+  accessTokenLifespan: 300
+  revokeRefreshToken: true
+  refreshTokenMaxReuse: 0
+  ssoSessionIdleTimeout: 2592000
+  ssoSessionMaxLifespan: 5184000
+  offlineSessionIdleTimeout: 2592000
+  offlineSessionMaxLifespanEnabled: true
+  offlineSessionMaxLifespan: 5184000
+  oauth2DeviceCodeLifespan: 600
+  oauth2DevicePollingInterval: 5
+  defaultSignatureAlgorithm: RS256
+  otpPolicyType: totp
+  otpPolicyAlgorithm: HmacSHA1
+  otpPolicyDigits: 6
+  otpPolicyPeriod: 30
+  smtpServer:
+    host: "${SMTP_HOST}"
+    port: "${SMTP_PORT:-587}"
+    from: "${SMTP_FROM}"
+    fromDisplayName: "${SMTP_FROM_DISPLAY_NAME:-FireBIM}"
+    auth: "${SMTP_AUTH:-true}"
+    user: "${SMTP_USER:-}"
+    password: "${SMTP_PASSWORD:-}"
+    starttls: "${SMTP_STARTTLS:-true}"
+    ssl: "${SMTP_SSL:-false}"
+  attributes:
+    # Named levels of authentication: tokens carry acr "pwd" (password) or "mfa" (password and one-time code).
+    acr.loa.map: '{"pwd":1,"mfa":2}'
+
+# The browser flow is Keycloak 26.8's built-in one (cookie, identity-provider redirector, organization identity-first
+# login, forms) with its conditional OTP replaced by two Level-of-Authentication sub-flows. Level 1 is the password and
+# stays valid as long as a session can last (ssoSessionMaxLifespan): once a level's max age has passed, a sign-in by
+# the session cookie still succeeds but gets acr "0". Level 2 adds the one-time code and stays valid for 15 minutes.
+# Sub-flow aliases are unique per realm, so they carry a "firebim" prefix. A flow is rebuilt when its definition here
+# changes.
+flows:
+  - alias: firebim browser
+    description: Browser sign-in with organizations and step-up (level 1 password, level 2 one-time code)
+    bind: browserFlow
+    executions:
+      - {provider: auth-cookie, requirement: ALTERNATIVE}
+      - {provider: identity-provider-redirector, requirement: ALTERNATIVE}
+      - subflow: firebim organization
+        requirement: ALTERNATIVE
+        executions:
+          - subflow: firebim conditional organization
+            requirement: CONDITIONAL
+            executions:
+              - {provider: conditional-user-configured, requirement: REQUIRED}
+              - {provider: organization, requirement: ALTERNATIVE}
+      - subflow: firebim forms
+        requirement: ALTERNATIVE
+        executions:
+          - subflow: firebim level 1 password
+            requirement: CONDITIONAL
+            executions:
+              - provider: conditional-level-of-authentication
+                requirement: REQUIRED
+                config: {alias: firebim-level-1, config: {loa-condition-level: "1", loa-max-age: "5184000"}}
+              - {provider: auth-username-password-form, requirement: REQUIRED}
+          - subflow: firebim level 2 otp
+            requirement: CONDITIONAL
+            executions:
+              - provider: conditional-level-of-authentication
+                requirement: REQUIRED
+                config: {alias: firebim-level-2, config: {loa-condition-level: "2", loa-max-age: "900"}}
+              - {provider: auth-otp-form, requirement: REQUIRED}
+
+  # Sign-in for a token with the admin scope, selected by the client policy below: a password or the session cookie,
+  # then always the one-time code. The policy labels the result level 2 (acr "mfa"), so this flow must itself require
+  # the code; Keycloak does not check that a flow selected by a policy reached the level it is given. An account
+  # without a code is refused here rather than offered to set one up, so a stolen password cannot enrol the thief's
+  # device: administrators enrol at an ordinary sign-in (README.md, "Adding an administrator"). Clients should not add
+  # acr_values=mfa: with it the session cookie is not accepted and the password is asked again.
+  - alias: firebim admin sign-in
+    description: Sign-in for the admin scope (password or session, then the one-time code; none set up is refused)
+    executions:
+      - subflow: firebim admin first factor
+        requirement: REQUIRED
+        executions:
+          - {provider: auth-cookie, requirement: ALTERNATIVE}
+          - {provider: auth-username-password-form, requirement: ALTERNATIVE}
+      - subflow: firebim admin code
+        requirement: CONDITIONAL
+        executions:
+          - {provider: conditional-user-configured, requirement: REQUIRED}
+          - {provider: auth-otp-form, requirement: REQUIRED}
+      - subflow: firebim admin without code
+        requirement: CONDITIONAL
+        executions:
+          - provider: conditional-sub-flow-executed
+            requirement: REQUIRED
+            config: {alias: firebim-admin-code-not-run, config: {flow_to_check: firebim admin code, check_result: not-executed}}
+          - provider: deny-access-authenticator
+            requirement: REQUIRED
+            config: {alias: firebim-admin-code-missing, config: {denyErrorMessage: firebimAdminCodeMissing}}
+
+  # First sign-in through a company identity provider. An existing account with the same email is linked without the
+  # "account exists, link?" and email-verification screens when it has no password, which is the state company
+  # onboarding leaves it in; one that still has a password must confirm it first. The profile is reviewed only when
+  # the provider sent no name or email. Safe only for a provider restricted to its organization's verified domains:
+  # provision.py sets that, and this flow, on every provider linked to an organization in these files
+  # (README.md, "Company identity providers"). Never use this flow for social sign-in.
+  - alias: firebim company first login
+    description: First sign-in through a company identity provider; links an existing account by its email
+    executions:
+      - provider: idp-review-profile
+        requirement: REQUIRED
+        config: {alias: firebim-company-review-profile, config: {update.profile.on.first.login: missing}}
+      - subflow: firebim company create or link
+        requirement: REQUIRED
+        executions:
+          - {provider: idp-create-user-if-unique, requirement: ALTERNATIVE}
+          - subflow: firebim company link existing
+            requirement: ALTERNATIVE
+            executions:
+              - {provider: idp-auto-link, requirement: REQUIRED}
+              # The link is made only when the whole flow succeeds, so a wrong password here prevents it.
+              - subflow: firebim company confirm password
+                requirement: CONDITIONAL
+                executions:
+                  - {provider: conditional-user-configured, requirement: REQUIRED}
+                  - {provider: auth-password-form, requirement: REQUIRED}
+      - subflow: firebim company membership
+        requirement: CONDITIONAL
+        executions:
+          - {provider: conditional-user-configured, requirement: REQUIRED}
+          - {provider: idp-add-organization-member, requirement: REQUIRED}
+
+groups:
+  - firebim-admins
+
+# Scopes Keycloak attaches to every new client, including the clients the API creates for third-party developers:
+# only what every client needs, so each app gets exactly the API scopes the API assigns. Not roles: their tokens carry
+# no roles (full scope is off), so the consent screen should not list "User roles".
+realm_default_client_scopes:
+  default: [basic, acr, web-origins, profile, email, role_list, saml_organization, AuthnContextClassRef]
+  optional: [offline_access]
+
+# Every API scope carries its tier in the attribute firebim.tier: open (any registered client), approval (approved
+# apps and the official client) or first-party (the official web client only). Restricting a scope later is a change
+# of its tier here plus the clients that hold it.
+client_scopes:
+  - name: api.firebim.org
+    description: Audience of the FireBIM API, on every client that calls it; not shown on the consent screen
+    attributes: {display.on.consent.screen: "false", include.in.token.scope: "false"}
+    mappers:
+      - name: audience
+        protocolMapper: oidc-audience-mapper
+        config: {included.custom.audience: api.firebim.org, access.token.claim: "true", id.token.claim: "false", introspection.token.claim: "true"}
+  - name: groups
+    description: Group names of the user, for the official web client only (the API reads firebim-admins from it)
+    attributes: {display.on.consent.screen: "false", include.in.token.scope: "false"}
+    mappers:
+      - name: groups
+        protocolMapper: oidc-group-membership-mapper
+        config: {full.path: "false", claim.name: groups, access.token.claim: "true", id.token.claim: "true", userinfo.token.claim: "true", introspection.token.claim: "true"}
+  - {name: "models:read", tier: open, consent: "Read your IFC models, the graphs made from them, and your IDS files", description: "Read IFC models, their graphs and IDS files"}
+  - {name: "models:write", tier: open, consent: "Upload, change and delete your IFC models and IDS files", description: "Upload, change and delete IFC models and IDS files"}
+  - {name: "rules:read", tier: open, consent: "Read your rules, rule builder workspaces and published graphs", description: "Read rules, rule builder workspaces and published graphs (the graphs of IFC models also need models:read)"}
+  - {name: "rules:write", tier: open, consent: "Create, change and publish rules, workspaces and graphs", description: "Create, change and publish rules, workspaces and graphs"}
+  - {name: "checks:run", tier: open, consent: "Run checks and read their results", description: "Run checks and read their results"}
+  - {name: "ontologies:read", tier: open, consent: "Read ontologies and lexicon profiles", description: "Read ontologies and the lexicon"}
+  - {name: "ontologies:write", tier: open, consent: "Publish and sync ontologies and change lexicon profiles", description: "Publish, sync and convert ontologies; change lexicon profiles"}
+  - {name: "demo:approved", tier: approval, consent: "Read the FireBIM demo resource for approved apps", description: "Demonstration of the approval tier: reads GET /demo/approved, nothing else"}
+  - {name: "firebim:admin", tier: first-party, consent: "Administer FireBIM", description: "FireBIM administration (official web client only)"}
+
+# "Full scope allowed" is off on every client (Keycloak 27 removes the switch): roles reach a token only through
+# explicit role scope mappings.
+clients:
+  - clientId: firebim-web
+    name: FireBIM
+    description: The official web app (first-party public client)
+    publicClient: true
+    standardFlowEnabled: true
+    implicitFlowEnabled: false
+    directAccessGrantsEnabled: false
+    serviceAccountsEnabled: false
+    consentRequired: false
+    redirectUris: ["${FIREBIM_WEB_URL}/auth/callback"]
+    webOrigins: ["${FIREBIM_WEB_URL}"]
+    attributes:
+      pkce.code.challenge.method: S256
+      post.logout.redirect.uris: "${FIREBIM_WEB_URL}/"
+      # DPoP (RFC 9449): the tokens of this public client are bound to a key held by the browser.
+      dpop.bound.access.tokens: "true"
+      firebim.verified: "true"
+      firebim.kind: official
+    defaultClientScopes: [basic, acr, web-origins, profile, email, roles, groups, api.firebim.org, "models:read", "models:write", "rules:read", "rules:write", "checks:run", "ontologies:read", "ontologies:write", "demo:approved"]
+    optionalClientScopes: ["firebim:admin", organization]
+
+  - clientId: firebim-api-admin
+    name: FireBIM API (Admin REST API access)
+    description: Used only by the API server to manage third-party clients, organization members and users
+    publicClient: false
+    clientAuthenticatorType: client-secret
+    secret: "${AUTH_SERVER_ADMIN_CLIENT_SECRET}"
+    standardFlowEnabled: false
+    implicitFlowEnabled: false
+    directAccessGrantsEnabled: false
+    serviceAccountsEnabled: true
+    attributes:
+      firebim.kind: internal
+    # Since 26.8 the Admin REST API accepts only tokens carrying the built-in kc-admin-api scope.
+    defaultClientScopes: [basic, roles, kc-admin-api]
+    optionalClientScopes: []
+    # realm-management roles of the service-account user, also mapped into its tokens because full scope is off.
+    # The query-* roles only open the listings; what it may see and change comes from admin_permissions below.
+    service_account_roles:
+      realm-management: [query-clients, query-users, query-groups, query-organizations]
+
+# Built-in clients whose tokens need no realm-management roles. security-admin-console and admin-cli keep full scope,
+# because realm administrators sign in with them.
+builtin_clients_full_scope_off: [account, account-console, broker]
+
+# Fine-grained admin permissions (v2) of the API's admin client. Each grants the scopes listed on a resource type,
+# or on the clients named in `clients`; a permission on named clients replaces the type-wide one for them, so the
+# official clients stay read-only. README.md in this folder explains why each one is needed.
+admin_permissions:
+  policies:
+    - {name: firebim-api-admin, service_account_of: firebim-api-admin}
+    - {name: not-firebim-api-admin, service_account_of: firebim-api-admin, logic: NEGATIVE}
+  permissions:
+    - {name: api-manage-clients, resourceType: Clients, scopes: [view, manage], policies: [firebim-api-admin]}
+    # The official and built-in clients stay read-only for it.
+    - name: api-not-manage-official-clients
+      resourceType: Clients
+      clients: [firebim-web, firebim-api-admin, account, account-console, admin-cli, broker, realm-management, security-admin-console, admin-permissions]
+      scopes: [manage]
+      policies: [not-firebim-api-admin]
+    - {name: api-manage-users, resourceType: Users, scopes: [view, manage], policies: [firebim-api-admin]}
+    # It never changes an administrator's account (and it has no right to add anyone to the group).
+    - {name: api-not-manage-admins, resourceType: Groups, groups: [firebim-admins], scopes: [manage-members], policies: [not-firebim-api-admin]}
+    - {name: api-manage-organizations, resourceType: Organizations, scopes: [view, manage], policies: [firebim-api-admin]}
+
+# Keycloak refuses the admin scope without the one-time code: an authorization request that asks for firebim:admin
+# runs the "firebim admin sign-in" flow, and the token says acr "mfa" (level 2). A refresh cannot add the scope, and a
+# silent request (prompt=none) for it fails with login_required.
+client_policies:
+  profiles:
+    - name: firebim-admin-step-up
+      description: Sign in with the one-time code
+      executors:
+        - executor: auth-flow-enforcer
+          configuration: {auth-flow-alias: firebim admin sign-in, auth-flow-loa: "2"}
+  policies:
+    - name: firebim-admin-scope-needs-mfa
+      description: The admin scope is issued only after the one-time code
+      enabled: true
+      conditions:
+        - condition: client-scopes
+          configuration: {type: Optional, scopes: ["firebim:admin"]}
+      profiles: [firebim-admin-step-up]
+
+identity_providers:
+  # Social sign-in, each enabled once its OAuth app exists and the credentials are in the environment.
+  - when: GOOGLE_CLIENT_ID
+    alias: google
+    displayName: Google
+    providerId: google
+    enabled: true
+    trustEmail: true
+    config: {clientId: "${GOOGLE_CLIENT_ID}", clientSecret: "${GOOGLE_CLIENT_SECRET}", defaultScope: "openid email profile", syncMode: IMPORT}
+  - when: MICROSOFT_CLIENT_ID
+    alias: microsoft
+    displayName: Microsoft
+    providerId: microsoft
+    enabled: true
+    trustEmail: false
+    config: {clientId: "${MICROSOFT_CLIENT_ID}", clientSecret: "${MICROSOFT_CLIENT_SECRET}", syncMode: IMPORT}
+  - when: GITHUB_CLIENT_ID
+    alias: github
+    displayName: GitHub
+    providerId: github
+    enabled: true
+    trustEmail: false
+    config: {clientId: "${GITHUB_CLIENT_ID}", clientSecret: "${GITHUB_CLIENT_SECRET}", syncMode: IMPORT}

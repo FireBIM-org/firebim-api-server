@@ -1,10 +1,10 @@
 """In-memory request rate limiting as a pure ASGI middleware.
 
 Identity:
-- requests carrying a bearer token that the ``token_verifier`` accepts (signature, issuer and expiry checked against
-  the identity provider's keys) are keyed on the token's ``sub``, so refreshing an access token does not reset the
-  budget. Verified tokens are remembered by ``sha256(token)`` for a short while so the signature is not re-checked
-  on every request.
+- requests carrying an access token (``Bearer`` or ``DPoP`` scheme) that the ``token_verifier`` accepts (signature,
+  issuer, audience and expiry checked against the authorization server's keys) are keyed on the token's ``sub``, so
+  refreshing an access token does not reset the budget. Verified tokens are remembered by ``sha256(token)`` for a
+  short while so the signature is not re-checked on every request.
 - every other request (no token, or a token that does not verify) is keyed on the client IP and counts against
   RATE_LIMIT_ANON: an invented ``Authorization`` header cannot buy a bigger or a fresh budget, even on routes that
   never look at the token. ``X-Forwarded-For`` is honoured only when the direct peer is a trusted proxy; the
@@ -256,12 +256,13 @@ def _header(scope: Scope, name: bytes) -> str | None:
 
 
 def _bearer_token(scope: Scope) -> str | None:
+    """The access token of an ``Authorization: Bearer`` or ``Authorization: DPoP`` (RFC 9449) header."""
     authorization = _header(scope, b"authorization")
     if not authorization:
         return None
     scheme, _, token = authorization.partition(" ")
     token = token.strip()
-    if scheme.lower() != "bearer" or not token:
+    if scheme.lower() not in ("bearer", "dpop") or not token:
         return None
     return token
 

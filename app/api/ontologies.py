@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse, PlainTextResponse
 
-from app.auth.jwt import get_current_active_user
+from app.auth.scopes import ONTOLOGIES_READ, ONTOLOGIES_WRITE, ScopePolicy, scoped_user
 from app.core.config import settings
 from app.ontologies.registry_sync import (
     OntologyRegistryError,
@@ -62,6 +62,11 @@ from app.workers.celery_app import celery_app
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/ontologies", tags=["ontologies"])
 
+# The authenticated routes need ontologies:read (GET, and the sync preview, which stores nothing) or ontologies:write
+# (publish, sync, conversions, dictionary candidates, deletes); the public GET routes need no token.
+scope_policy = ScopePolicy(ONTOLOGIES_READ, ONTOLOGIES_WRITE, read_only=[("POST", "/ontologies/sync/preview")])
+ontologies_user = scoped_user(scope_policy)
+
 repo = OntologyRepository()
 candidate_repo = OntologyCandidateRepository()
 sync_job_store = OntologySyncJobStore()
@@ -94,7 +99,7 @@ def list_ontologies() -> OntologyListResponse:
 @router.post("/publish", response_model=OntologyPublishResponse)
 def publish_ontology(
     payload: OntologyPublishRequest,
-    _current_user=Depends(get_current_active_user),
+    _current_user=Depends(ontologies_user),
 ) -> OntologyPublishResponse:
     try:
         published = repo.publish_version(payload)
@@ -115,7 +120,7 @@ def get_sync_source() -> OntologySyncSourceResponse:
 @router.post("/sync/preview", response_model=OntologySyncResponse)
 def preview_ontology_sync(
     payload: OntologySyncRequest | None = None,
-    _current_user=Depends(get_current_active_user),
+    _current_user=Depends(ontologies_user),
 ) -> OntologySyncResponse:
     """Fetch a registry index and report what a sync would publish, update or skip. Publishes nothing."""
     request = (payload or OntologySyncRequest()).model_copy(update={"dry_run": True})
@@ -125,7 +130,7 @@ def preview_ontology_sync(
 @router.post("/sync", response_model=OntologySyncResponse)
 def sync_ontologies(
     payload: OntologySyncRequest | None = None,
-    _current_user=Depends(get_current_active_user),
+    _current_user=Depends(ontologies_user),
 ) -> OntologySyncResponse:
     """Pull ontology releases from a public registry (default: firebim.org) into this API.
 
@@ -142,7 +147,7 @@ def sync_ontologies(
 )
 def start_ontology_sync_job(
     payload: OntologySyncRequest | None = None,
-    current_user=Depends(get_current_active_user),
+    current_user=Depends(ontologies_user),
 ) -> OntologySyncJobResponse:
     """Queue an ontology sync so large releases do not hold an HTTP request open."""
     request = payload or OntologySyncRequest()
@@ -183,7 +188,7 @@ def start_ontology_sync_job(
 @router.get("/sync/jobs/{job_id}", response_model=OntologySyncJobResponse)
 def get_ontology_sync_job(
     job_id: str,
-    current_user=Depends(get_current_active_user),
+    current_user=Depends(ontologies_user),
 ) -> OntologySyncJobResponse:
     try:
         record = sync_job_store.get(job_id)
@@ -216,7 +221,7 @@ def _run_sync(request: OntologySyncRequest) -> OntologySyncResponse:
 )
 def convert_dictionary_json_to_ttl(
     payload: OntologyDictionaryConversionRequest,
-    _current_user=Depends(get_current_active_user),
+    _current_user=Depends(ontologies_user),
 ) -> OntologyDictionaryConversionResponse:
     try:
         conversion = build_dictionary_conversion(repo, payload)
@@ -279,7 +284,7 @@ def convert_dictionary_json_to_ttl(
 )
 def create_dictionary_candidate(
     payload: OntologyDictionaryCandidateCreateRequest,
-    current_user=Depends(get_current_active_user),
+    current_user=Depends(ontologies_user),
 ) -> OntologyDictionaryCandidateResponse:
     try:
         dictionary_json = resolve_candidate_dictionary_json(repo, payload)
@@ -294,7 +299,7 @@ def create_dictionary_candidate(
 
 @router.get("/candidates/dictionaries", response_model=OntologyDictionaryCandidateListResponse)
 def list_dictionary_candidates(
-    current_user=Depends(get_current_active_user),
+    current_user=Depends(ontologies_user),
 ) -> OntologyDictionaryCandidateListResponse:
     try:
         candidates = candidate_repo.list_candidates(current_user)
@@ -307,7 +312,7 @@ def list_dictionary_candidates(
 @router.get("/candidates/dictionaries/{candidate_id}", response_model=OntologyDictionaryCandidateResponse)
 def get_dictionary_candidate(
     candidate_id: str,
-    current_user=Depends(get_current_active_user),
+    current_user=Depends(ontologies_user),
 ) -> OntologyDictionaryCandidateResponse:
     try:
         candidate = candidate_repo.get_candidate(candidate_id, current_user)
@@ -327,7 +332,7 @@ def get_dictionary_candidate(
 )
 def get_dictionary_candidate_summary(
     candidate_id: str,
-    current_user=Depends(get_current_active_user),
+    current_user=Depends(ontologies_user),
 ) -> OntologyDictionaryCandidateSummaryResponse:
     try:
         candidate = candidate_repo.get_candidate(candidate_id, current_user)
@@ -366,7 +371,7 @@ def get_dictionary_candidate_summary(
 @router.get("/candidates/dictionaries/{candidate_id}/json")
 def download_dictionary_candidate_json(
     candidate_id: str,
-    current_user=Depends(get_current_active_user),
+    current_user=Depends(ontologies_user),
 ) -> JSONResponse:
     try:
         candidate = candidate_repo.get_candidate(candidate_id, current_user)
@@ -386,7 +391,7 @@ def download_dictionary_candidate_json(
 )
 def validate_dictionary_candidate(
     candidate_id: str,
-    current_user=Depends(get_current_active_user),
+    current_user=Depends(ontologies_user),
 ) -> OntologyDictionaryValidationReport:
     try:
         candidate = candidate_repo.get_candidate(candidate_id, current_user)
@@ -417,7 +422,7 @@ def validate_dictionary_candidate(
 )
 def convert_dictionary_candidate(
     candidate_id: str,
-    current_user=Depends(get_current_active_user),
+    current_user=Depends(ontologies_user),
 ) -> OntologyDictionaryConversionResponse:
     try:
         candidate = candidate_repo.get_candidate(candidate_id, current_user)
@@ -467,7 +472,7 @@ def convert_dictionary_candidate(
 def publish_dictionary_candidate(
     candidate_id: str,
     payload: OntologyDictionaryCandidatePublishRequest,
-    current_user=Depends(get_current_active_user),
+    current_user=Depends(ontologies_user),
 ) -> OntologyDictionaryConversionResponse:
     try:
         candidate = candidate_repo.get_candidate(candidate_id, current_user)
@@ -537,7 +542,7 @@ def publish_dictionary_candidate(
 @router.delete("/candidates/dictionaries/{candidate_id}")
 def delete_dictionary_candidate(
     candidate_id: str,
-    current_user=Depends(get_current_active_user),
+    current_user=Depends(ontologies_user),
 ) -> dict[str, object]:
     try:
         candidate_repo.delete_candidate(candidate_id, current_user)
@@ -556,7 +561,7 @@ def delete_ontology_version(
     ontology_family: str,
     country: str,
     version: str,
-    _current_user=Depends(get_current_active_user),
+    _current_user=Depends(ontologies_user),
 ) -> OntologyDeleteResponse:
     try:
         graph_uri = repo.delete_version(ontology_family.strip().lower(), country.strip().lower(), version.strip())

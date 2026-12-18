@@ -7,11 +7,13 @@ from sqlalchemy import event
 
 from app.api import admin as admin_api
 from app.auth import admin as admin_auth
-from app.auth.admin import get_verified_claims
+from app.auth.authz_server_admin import get_auth_server_admin
 from app.core.config import settings
 from app.main import app
 from app.models.models import IdsFile, IfcModel, StorageUsage, StorageUsagePrefix, StorageUsageUser, User, UserActivity
 from app.storage.reconcile import ReconcileInProgressError
+from tests.auth_helpers import admin_principal, as_principal, make_principal
+from tests.fake_keycloak import FakeKeycloak
 
 NOW = datetime.now(UTC)
 
@@ -24,15 +26,23 @@ def _reset_admin_caches():
 
 
 @pytest.fixture
-def admin_client(client):
-    """The shared client (test_user) with a verified token that carries the admin group."""
-    app.dependency_overrides[get_verified_claims] = lambda: {"sub": "test-sub", "groups": [settings.ADMIN_GROUP]}
+def keycloak():
+    fake = FakeKeycloak()
+    admin = fake.admin()
+    app.dependency_overrides[get_auth_server_admin] = lambda: admin
+    return fake
+
+
+@pytest.fixture
+def admin_client(client, test_user, keycloak):
+    """The shared client as test_user with an admin session: admin group, admin scope and step-up."""
+    as_principal(app, admin_principal(test_user))
     return client
 
 
 def _user(session, name, *, email=None, created_days_ago=0, active=True) -> User:
     user = User(
-        authentik_sub=f"sub-{name}",
+        subject=f"sub-{name}",
         username=name,
         email=email or f"{name}@example.org",
         is_active=active,
@@ -105,8 +115,8 @@ ADMIN_ROUTES = [
 
 
 @pytest.mark.parametrize(("method", "path"), ADMIN_ROUTES)
-def test_every_admin_route_rejects_non_admins(client, method, path):
-    app.dependency_overrides[get_verified_claims] = lambda: {"sub": "test-sub", "groups": ["users"]}
+def test_every_admin_route_rejects_non_admins(client, test_user, method, path):
+    as_principal(app, make_principal(test_user, groups={"users"}, scopes={"firebim:admin"}))
     response = client.request(method, path, json={"is_active": False})
     assert response.status_code == 403
     assert response.json() == {"detail": "Admin privileges required", "code": "FORBIDDEN"}
@@ -286,6 +296,39 @@ def test_deactivate_and_reactivate_user(admin_client, population, session):
     assert response.json()["is_active"] is True
 
 
+def test_deactivation_disables_the_keycloak_account_too(admin_client, population, session, keycloak):
+    alice = population["alice"]
+    keycloak.add_user("alice", "alice@example.org", user_id=alice.subject)
+    assert admin_client.patch(f"/admin/users/{alice.id}", json={"is_active": False}).status_code == 200
+    assert keycloak.users[alice.subject]["enabled"] is False
+    assert admin_client.patch(f"/admin/users/{alice.id}", json={"is_active": True}).status_code == 200
+    assert keycloak.users[alice.subject]["enabled"] is True
+
+
+def test_an_administrators_keycloak_account_is_refused_and_nothing_changes(admin_client, population, session, keycloak):
+    alice = population["alice"]
+    keycloak.add_user("alice", "alice@example.org", user_id=alice.subject, manageable=False)
+    response = admin_client.patch(f"/admin/users/{alice.id}", json={"is_active": False})
+    assert (response.status_code, response.json()["code"]) == (409, "ADMIN_ACCOUNT")
+    assert keycloak.users[alice.subject]["enabled"] is True
+    session.expire_all()
+    assert session.get(User, alice.id).is_active is True
+
+
+def test_an_unreachable_keycloak_changes_nothing(admin_client, population, session, keycloak, monkeypatch):
+    from app.auth.authz_server_admin import AuthServerAdmin, AuthServerUnavailable
+
+    async def down(self, user_id, enabled):
+        raise AuthServerUnavailable("down")
+
+    monkeypatch.setattr(AuthServerAdmin, "set_user_enabled", down)
+    alice = population["alice"]
+    response = admin_client.patch(f"/admin/users/{alice.id}", json={"is_active": False})
+    assert (response.status_code, response.json()["code"]) == (503, "AUTH_SERVER_UNAVAILABLE")
+    session.expire_all()
+    assert session.get(User, alice.id).is_active is True
+
+
 def test_admin_cannot_deactivate_themselves(admin_client, test_user, session):
     response = admin_client.patch(f"/admin/users/{test_user.id}", json={"is_active": False})
     assert response.status_code == 400
@@ -406,7 +449,7 @@ def test_system(admin_client, mock_celery, monkeypatch):
     body = admin_client.get("/admin/system").json()
     assert body["build"]["git_commit"] == "abc1234"
     assert body["environment"] == settings.ENVIRONMENT
-    assert body["checks"] == {"database": "ok", "s3": "ok", "celery": "ok", "authentik": "ok"}
+    assert body["checks"] == {"database": "ok", "s3": "ok", "celery": "ok", "auth_server": "ok"}
     assert body["limits"] == {
         "storage_hard_limit_bytes": settings.STORAGE_HARD_LIMIT_BYTES,
         "storage_user_quota_bytes": settings.STORAGE_USER_QUOTA_BYTES,

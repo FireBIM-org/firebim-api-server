@@ -10,6 +10,8 @@ secrets/
 tests/
 docs/
 scripts/
+# Run as Kubernetes Jobs from the API image (docker/api/Dockerfile).
+!scripts/migrate_authentik_users.py
 k8s/
 ci-examples/
 docker-compose*.yml

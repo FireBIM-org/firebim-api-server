@@ -22,11 +22,15 @@ os.environ["STORAGE_RECONCILE_ON_STARTUP"] = "false"
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, SQLModel, StaticPool, create_engine
 
+from app.auth.jwt import get_current_active_user, get_current_principal
+from app.auth.principal import Principal, PrincipalKind
+from app.auth.scopes import API_SCOPES
 from app.main import app
 from app.models.database import get_db
 from app.models.models import User
@@ -65,7 +69,7 @@ def session_fixture(engine: Engine):
 
 @pytest.fixture(name="test_user")
 def test_user_fixture(session: Session):
-    user = User(authentik_sub="test-sub", username="testuser", email="test@example.org", is_active=True)
+    user = User(subject="test-sub", username="testuser", email="test@example.org", is_active=True)
     session.add(user)
     session.commit()
     session.refresh(user)
@@ -142,3 +146,38 @@ def mock_celery():
         mock_task.id = "test-task-id"
         mock.send_task.return_value = mock_task
         yield mock
+
+
+def full_scope_principal(user) -> Principal:
+    """A first-party user principal with every API scope (not the admin scope, not in the admin group)."""
+    return Principal(
+        kind=PrincipalKind.USER,
+        user=user,
+        subject=getattr(user, "subject", None) or "test-sub",
+        client_id="firebim-web",
+        scopes=frozenset(API_SCOPES),
+    )
+
+
+async def _principal_for_overridden_user(request: Request, user=Depends(get_current_active_user)) -> Principal:
+    """Tests that override get_current_active_user get a full-scope principal for that user, unless the override (or
+    the real get_current_user) put a principal on the request."""
+    principal = getattr(request.state, "principal", None)
+    return principal if isinstance(principal, Principal) else full_scope_principal(user)
+
+
+@pytest.fixture(autouse=True)
+def principal_for_overridden_user(monkeypatch):
+    """Install _principal_for_overridden_user on the app and on every FastAPI app a test builds, so the many tests that
+    only override get_current_active_user pass the scope checks. Tests of the checks themselves put a principal on
+    the request (tests/auth_helpers.py) or remove the override."""
+    original_init = FastAPI.__init__
+
+    def init(self, *args, **kwargs):
+        original_init(self, *args, **kwargs)
+        self.dependency_overrides[get_current_principal] = _principal_for_overridden_user
+
+    monkeypatch.setattr(FastAPI, "__init__", init)
+    app.dependency_overrides[get_current_principal] = _principal_for_overridden_user
+    yield
+    app.dependency_overrides.pop(get_current_principal, None)

@@ -18,6 +18,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import ontologies as ontologies_api
+from app.auth.jwt import get_current_active_user
 from app.schemas.ontologies import (
     OntologyDictionaryCandidate,
     OntologyReleaseStatus,
@@ -291,7 +292,7 @@ def _build_client(monkeypatch) -> TestClient:
     app.include_router(ontologies_api.router)
     monkeypatch.setattr(ontologies_api, "repo", DummyOntologyRepo())
     monkeypatch.setattr(ontologies_api, "candidate_repo", DummyOntologyCandidateRepo())
-    app.dependency_overrides[ontologies_api.get_current_active_user] = _dummy_current_user
+    app.dependency_overrides[get_current_active_user] = _dummy_current_user
     return TestClient(app)
 
 

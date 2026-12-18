@@ -21,6 +21,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import ontologies as ontologies_api
+from app.auth.jwt import get_current_active_user
 from app.ontologies.registry_sync import OntologyRegistryError, fetch_registry, sync_from_registry
 from app.schemas.ontologies import OntologyReleaseStatus, OntologySyncAction, OntologySyncRequest
 from app.storage.ontology_repository import OntologyManifestNotFoundError
@@ -289,7 +290,7 @@ def test_sync_endpoints(monkeypatch):
     )
     app = FastAPI()
     app.include_router(ontologies_api.router)
-    app.dependency_overrides[ontologies_api.get_current_active_user] = lambda: object()
+    app.dependency_overrides[get_current_active_user] = lambda: object()
     client = TestClient(app)
 
     source = client.get("/ontologies/sync/source")
@@ -342,7 +343,7 @@ def test_async_sync_job_endpoints(monkeypatch):
 
     app = FastAPI()
     app.include_router(ontologies_api.router)
-    app.dependency_overrides[ontologies_api.get_current_active_user] = lambda: SimpleNamespace(id="user-1")
+    app.dependency_overrides[get_current_active_user] = lambda: SimpleNamespace(id="user-1")
     client = TestClient(app)
 
     started = client.post("/ontologies/sync/jobs", json=request_payload)

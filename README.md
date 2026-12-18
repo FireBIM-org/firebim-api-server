@@ -53,14 +53,23 @@ curl http://localhost:8000/health
 ```
 
 `GET /livez` (process is serving, no dependency checks) and `GET /readyz` (database and S3 reachable) are meant
-for Kubernetes liveness and readiness probes. `GET /health` additionally checks Celery and Authentik and is meant
+for Kubernetes liveness and readiness probes. `GET /health` additionally checks Celery and the authorization server
+(its OIDC discovery document, reported as `auth_server`) and is meant
 for humans and blackbox monitoring, not for probes. The checks run concurrently and each gives up after 2.5 s, so
 all three endpoints answer within about 2.5 s even when a dependency hangs.
 
 5. Access the services:
 - Backend API: http://localhost:8000
 - Swagger UI: http://localhost:8000/docs
-- Authentik Admin: http://localhost:9080 (`akadmin` / `Password123!`, auto-initialized)
+- Keycloak: http://localhost:8180, realm `firebim` (issuer `http://localhost:8180/realms/firebim`). The admin console
+  is http://localhost:8180/admin (`admin` / `admin`, master realm). `keycloak-provision` applies `keycloak/realm.yaml`
+  and `keycloak/local.yaml` at every `up`; re-run it after changing them: `docker compose run --rm keycloak-provision`.
+  Test users (password `Firebim-Local-1`, or `LOCAL_USER_PASSWORD`): `admin@firebim.test` (administrator),
+  `dev@firebim.test` and `bob@acme.test`. The admin pages ask for a one-time code: the admin sets up an authenticator
+  app at the first one, or set `LOCAL_ADMIN_OTP_SECRET` before the first `up` for a fixed secret.
+  The official web client `firebim-web` is registered for the web app at `FIREBIM_WEB_URL` (`http://localhost:3000`).
+  Keycloak runs from the image every environment uses (`docker/keycloak/Dockerfile`, in development mode here), which
+  switches SAML identity providers off; see `keycloak/README.md`.
 - RabbitMQ Management: http://localhost:15672 (`firebim` / `firebim`)
 - S3 (SeaweedFS): http://localhost:8333 (`firebim-local` / `firebim-local-secret` from `.env.example`)
 - SeaweedFS Admin UI: http://localhost:12535 and Filer UI with the stored files:
@@ -97,27 +106,21 @@ Files stored in the old MinIO volume are not migrated (the API creates the bucke
 at startup; uploaded models have to be uploaded again). Remove the old volume with
 `docker volume rm firebim-api-server_minio_data`.
 
-### Upgrading Authentik
+### Keycloak data
 
-The compose stack runs Authentik 2026.11. Authentik upgrades its database one release at a time (2025.12 → 2026.2 →
-2026.5 → 2026.8 → 2026.11) and refuses to skip one: with a local Authentik database from an older release,
-`authentik-server` and `authentik-worker` stop at startup with `Major version skips are not allowed`.
-
-Local Authentik data is disposable (the blueprint and the bootstrap settings recreate the FireBIM application and
-`akadmin`), so the quickest fix is to recreate only the Authentik database. The FireBIM database and volume are kept:
+Local Keycloak data lives in the `keycloak` database of the compose PostgreSQL and is disposable: provisioning
+recreates the realm, its clients and the test users. To start over, drop the database and start again (the FireBIM
+database is kept):
 
 ```bash
-docker compose stop authentik-server authentik-worker
-docker compose exec postgres psql -U postgres -d firebim -c "DROP DATABASE authentik" -c "CREATE DATABASE authentik OWNER authentik"
-docker compose up -d authentik-server authentik-worker
+docker compose stop keycloak
+docker compose exec postgres psql -U postgres -d firebim -c "DROP DATABASE keycloak" -c "CREATE DATABASE keycloak OWNER keycloak"
+docker compose up -d
 ```
 
-Users you registered locally are gone afterwards. To keep them, upgrade step by step instead: set both
-`ghcr.io/goauthentik/server` tags to the next release, `docker compose up -d authentik-server authentik-worker`, wait
-until http://localhost:9080/-/health/ready/ answers 200, and repeat until 2026.11.
-
-Since 2026.11 Authentik needs a base URL: `AUTHENTIK_WEB__BASE_URL` (`http://localhost:9080`) in `docker-compose.yml`
-sets it on a new or upgraded database.
+A `postgres_data` volume from the Authentik era has no `keycloak` database or user: create them once with
+`docker compose exec -T postgres bash < docker/initdb/01-create-keycloak-db.sh`, or recreate the volume. The old
+`authentik` database is no longer used.
 
 ### Updating `openapi.json`
 
@@ -152,7 +155,8 @@ docker run --rm -v ${PWD}:/app -w /app -e UV_PROJECT_ENVIRONMENT=/tmp/venv \
 ```
 
 `UV_PROJECT_ENVIRONMENT` keeps the container's virtualenv out of your local `.venv`, and `--frozen` stops `uv` from rewriting `uv.lock`.
-The tests need no running services: they use an in-memory SQLite database and mock S3, Celery and Authentik.
+The tests need no running services: they use an in-memory SQLite database and mock S3, Celery and the authorization
+server.
 
 ## Syncing ontologies from a public registry
 
@@ -199,9 +203,200 @@ abandoned, and `ONTOLOGY_SYNC_TIMEOUT_SECONDS` is the deadline for each whole fe
 
 ## Authentication, limits and hardening
 
-`/graphs`, `/rules` and `/checks` require a bearer token (except their `/health` probes), like `/ifc-models`,
+`/graphs`, `/rules` and `/checks` require an access token (except their `/health` probes), like `/ifc-models`,
 `/ids-files`, `/rulebuilder` and the write endpoints of `/ontologies` and `/lexicon`. `/graphs` only lists and
 samples the IFC models of the current user. `GET /livez`, `/readyz`, `/health` and `/build-info` are public.
+
+### Access tokens, principals and scopes
+
+The API is a resource server for one OpenID Connect authorization server (Keycloak). It accepts only that server's
+JWT access tokens (`app/auth/oidc.py`): signed with RS256, ES256 or PS256 by a key from the JWKS that discovery at
+`OIDC_INTERNAL_URL` names (endpoint paths are re-based onto that origin, so keys can come from an in-cluster URL),
+with `iss` = `OIDC_ISSUER_URL`, `aud` containing `OIDC_AUDIENCE`, and not expired (with 10 seconds of leeway for
+clock differences on `exp`, `iat` and `nbf`). Tokens bound to a key with DPoP
+(RFC 9449, a `cnf.jkt` claim) must be sent as `Authorization: DPoP <token>` with a `DPoP` proof header whose `htu`
+is `API_PUBLIC_URL` plus the request path (`app/auth/dpop.py`); other tokens as `Authorization: Bearer <token>`.
+Each accepted proof is recorded in the table `dpop_proofs` until it expires (`app/auth/dpop_replay.py`), so every
+API replica refuses a proof that any replica has seen. A refused token gets 401 with `WWW-Authenticate` challenges for
+both schemes; a missing scope gets 403 with the challenge on the scheme the token came with. When the signing keys
+cannot be fetched the answer is 503 `AUTH_SERVER_UNAVAILABLE` with `Retry-After`, not 401: the token is not at fault,
+and a client should retry rather than sign the user in again.
+
+`get_current_user` (`app/auth/jwt.py`) resolves a principal (`app/auth/principal.py`) and routes check it, never raw
+claims:
+
+| Principal | Recognised by | Acts on | Refused when |
+| --- | --- | --- | --- |
+| `user` | `users.subject` = token `sub` (created on first use) | their own data | the client (`azp`) is a suspended or unregistered third-party app (`CLIENT_SUSPENDED`, `UNREGISTERED_CLIENT`), or an unapproved app is at its user cap (`APP_USER_CAP_REACHED`) |
+| `personal_service_account` | `service_accounts.subject` = token `sub` | its owner's data and permissions | suspended, or the owner is inactive in the API or disabled in Keycloak (`OWNER_INACTIVE`; checked through the Admin REST API, remembered for 60 seconds, 503 `AUTH_SERVER_UNAVAILABLE` when Keycloak cannot be asked) |
+| `organization_service_account` | `service_accounts.subject` = token `sub` | its own user row; only roles assigned to it | suspended |
+
+A client-credentials token (it carries `client_id`) whose subject is not a registered service account is refused
+(`UNREGISTERED_SERVICE_ACCOUNT`). Clients in `OFFICIAL_CLIENT_IDS` need no registration.
+
+Every authenticated route needs the scope of its router (`app/auth/scopes.py`), or 403 `INSUFFICIENT_SCOPE`:
+
+| Routes | Read (GET, and POSTs that only compute or read) | Write |
+| --- | --- | --- |
+| `/ifc-models`, `/ids-files` | `models:read` | `models:write` |
+| `/rules`, `/rulebuilder`, `/graphs` | `rules:read` (the graphs of IFC models also `models:read`) | `rules:write` |
+| `/checks` | `checks:run` | `checks:run` |
+| `/ontologies`, `/lexicon` (authenticated routes) | `ontologies:read` | `ontologies:write` |
+| `GET /demo/approved` | `demo:approved` | |
+
+Every scope is in the open tier except `demo:approved`, the only approval-tier scope: a read-only demonstration that
+an approved app (and the official web app) can obtain and an unapproved one cannot, so that third-party examples can
+exercise the approval path. The tiers live in Keycloak (`keycloak/realm.yaml`).
+
+`/users/me` returns the user with `is_admin` (in `ADMIN_GROUP`), `admin_session` (this token passes the admin checks)
+and the token's `scopes`. `GET /users/me/authorized-apps` lists the third-party apps the user approved on the consent
+screen, with the scopes they hold in plain words; `DELETE /users/me/authorized-apps/{client_id}` withdraws the
+approval and revokes the app's offline tokens. Both are for the official web app only (403 `FIRST_PARTY_ONLY`).
+An administrator's account is out of the API's reach in Keycloak, so for them the withdrawal answers 403
+`USE_ACCOUNT_CONSOLE` with the address of Keycloak's account console, where they withdraw it themselves.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `OIDC_ISSUER_URL` | `https://auth.firebim.org/realms/firebim` | Required `iss` |
+| `OIDC_INTERNAL_URL` | empty (= issuer) | Where discovery and the JWKS are fetched |
+| `OIDC_AUDIENCE` | `api.firebim.org` | Required in `aud` |
+| `OIDC_ADMIN_SCOPE` | `firebim:admin` | Scope admin endpoints require |
+| `ADMIN_GROUP` | `firebim-admins` | Group (token `groups` claim) admin endpoints require |
+| `ADMIN_REQUIRED_ACR` | `mfa` | Comma list of `acr` values admin endpoints accept (step-up); empty = no check |
+| `API_PUBLIC_URL` | empty (= the request URL) | Public base URL of the API (scheme and host), for the DPoP `htu` check |
+| `OFFICIAL_CLIENT_IDS` | `firebim-web` | First-party clients: no registration, no user cap, may use `/developer` |
+| `UNAPPROVED_APP_USER_CAP` | `25` | Distinct users an unapproved app may have |
+| `AUTH_SERVER_ADMIN_URL`, `AUTH_SERVER_TOKEN_URL` | empty | The realm's Admin REST API base and token endpoint |
+| `AUTH_SERVER_ADMIN_CLIENT_ID`, `AUTH_SERVER_ADMIN_CLIENT_SECRET` | `firebim-api-admin`, empty | Client credentials of the admin service account |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_STARTTLS` | empty, `587`, empty, empty, empty, `true` | Mail to users whom company onboarding moved; no mail without `SMTP_HOST` and `SMTP_FROM` |
+
+### Developer endpoints
+
+`/developer` (tag `developer`) is the API side of the developer page in the web app; it accepts only users signed in
+through an official client. The API creates and changes the clients in Keycloak through its Admin REST API, all calls
+in `app/auth/authz_server_admin.py`, as the service account `AUTH_SERVER_ADMIN_CLIENT_ID`. Its permissions are
+fine-grained admin permissions in Keycloak: it may manage third-party clients, non-admin users and organizations,
+and cannot change the official web client, the built-in clients or an administrator's account
+(`keycloak/README.md` lists each permission and why it is needed). Since Keycloak 26.8 the Admin REST API accepts
+only tokens with the built-in `kc-admin-api` client scope, which the API requests.
+
+| Route | Does |
+| --- | --- |
+| `GET /developer/scopes` | API scopes with their tier (`open`, `approval`, `first-party`) |
+| `GET/POST /developer/apps`, `GET/PATCH/DELETE /developer/apps/{id}` | Register and manage apps (public or confidential, redirect URIs, web origins, device flow, scopes) |
+| `POST /developer/apps/{id}/secret` | Rotate a confidential app's secret (shown once; the old one stops working, approval and consents stay); 409 `PUBLIC_CLIENT` for public apps |
+| `POST /developer/apps/{id}/approval-request` | Ask for review (justification per approval-tier scope, homepage, privacy policy, contacts, terms) |
+| `GET/POST /developer/service-accounts`, `GET/DELETE /developer/service-accounts/{id}` | Service accounts with a client secret or `private_key_jwt` keys |
+| `POST /developer/service-accounts/{id}/keys`, `.../secret` | Replace the public keys; rotate the secret (shown once) |
+| `GET /developer/organizations` | The caller's organizations and whether they administer them |
+| `GET /admin/apps?status=`, `POST /admin/apps/{id}/approve\|reject\|suspend\|unsuspend` | Review queue and decisions (admins) |
+| `POST /admin/service-accounts/{id}/suspend\|unsuspend` | Suspend service accounts (admins) |
+| `PUT/DELETE /admin/organizations/{org}/admins/{user}` | Grant or revoke the API's organization admin role (admins) |
+| `POST /admin/organizations/{org}/onboarding` `{"dry_run": bool}` | Company onboarding (admins, see below) |
+
+Rules: unapproved apps hold only open-tier scopes (assigned as optional client scopes, so the consent screen lists
+them, with the `OIDC_AUDIENCE` scope as default), show the "unverified" warning (`firebim.verified=false`) and are
+capped at `UNAPPROVED_APP_USER_CAP` users. Approval adds the approval-tier scopes granted and lifts both. Review:
+
+- **What can be approved:** only a submitted, complete request (terms, homepage, privacy policy, support and security
+  contacts), and only with a justification for every approval-tier scope granted.
+- **Stale decisions:** every change of a reviewed field, a request and a decision changes the app's `review_version`.
+  `approve` and `reject` name the version the reviewer looked at; a stale one gets 409 `STALE_REVIEW`.
+- **Material changes:** a change of name, logo, homepage, privacy policy, redirect, post-logout or web origin URIs
+  makes an approved app unverified again until a new review: the warning and the cap return, and its approval-tier
+  scopes leave the client. The approved set stays recorded.
+  - Users who consented keep their consent and their sessions.
+  - New authorizations no longer get the approval-tier scopes. Tokens already issued keep them for at most their 5
+    minutes.
+- **New approval-tier scopes:** an approval-tier scope added later takes effect only after a new request and review;
+  until then an approved app keeps what was approved.
+
+First-party scopes are never assignable.
+
+**Redirect URIs** are exact (no wildcards) and use HTTPS or loopback HTTP:
+
+- Loopback HTTP serves native apps and apps under development.
+- An approved confidential app runs on a server and uses HTTPS only: approval is refused (409 `LOOPBACK_REDIRECT`)
+  while it has a loopback HTTP redirect or post-logout URI. Adding one later is a material change: the app becomes
+  unverified until it is reviewed again.
+- Public clients keep loopback HTTP, because native apps need it.
+
+Web origins must be origins of redirect URIs, and confidential apps have none.
+
+Suspension disables the client, and the API refuses its tokens at once. CORS allows `BACKEND_CORS_ORIGINS` plus the
+web origins of registered apps that are not suspended (without credentials).
+
+### Company onboarding
+
+An administrator onboards a company in Keycloak, following "Onboarding a company" in `keycloak/README.md`: an
+organization with its verified domains, linked to the company's identity provider, each domain routed to it, and
+then a provisioning run (or `provision.py --check`), which restricts the provider to those domains; without that
+restriction a company's provider could sign in to accounts at other domains. Accounts that
+registered with a password before that keep signing in with their password, because Keycloak sends an address to the
+company's provider only for accounts without one. `POST /admin/organizations/{org}/onboarding` moves them: for every
+account with a verified address at a domain that routes to a provider it adds an unmanaged membership (deleting the
+organization later keeps the account), removes the password and emails the user. At the next sign-in the user is
+sent to the company's provider, and the first-login flow links the provider's account to the existing one without
+further screens, so the user keeps their data. `dry_run` (the default) lists the accounts and the changes and makes
+none. Accounts with an unverified address and administrators' accounts are reported, not changed.
+
+### Moving users from Authentik
+
+Run the Alembic migrations first (`uv run alembic upgrade head`): `7c1e4f2a9b10` adds `users.subject`, which
+`create_all` at startup does not add to an existing `users` table. A deployed database without an `alembic_version` table needs
+`uv run alembic stamp d9553d63ba7d` before `uv run alembic upgrade head`. Then, with an Authentik export (a JSON list
+of `{username, email, is_active, is_admin, name, authentik_sub}`; `name` is Authentik's full name and `authentik_sub`
+the subject Authentik put in tokens, both optional, a string or null):
+
+```bash
+uv run python scripts/migrate_authentik_users.py export.json --dry-run
+uv run python scripts/migrate_authentik_users.py export.json
+```
+
+It first plans every user and writes nothing, in Keycloak or the database, while the plan has a conflict; the run then
+exits 1 and lists the conflicts:
+
+- The API's user is the row with the export's `authentik_sub` (`users.authentik_sub`), or without one the row with its
+  username.
+- Its Keycloak account is the one the row is already linked to (from an earlier run). Otherwise it is an account whose
+  username or address matches, reused only if it has the same address, verified, and no other API user is linked to
+  it. Otherwise a new account is created.
+- Conflicts:
+  - a match with another or an unverified address;
+  - matches of two different accounts;
+  - an API user linked to another account;
+  - two export rows on one account or one API user;
+  - duplicates in the export.
+- Settle each conflict by fixing the export or Keycloak, or in a resolutions file passed as `--resolutions`: a JSON
+  object from export username to the Keycloak user id to link, or `"skip"`. Later runs with the same file honour it.
+
+With a clean plan, it creates each user in Keycloak without a password, or reuses the planned account, and adds active
+admins to `ADMIN_GROUP` (an inactive one gets no admin rights). It sets `users.subject` and prints the users to email
+with the "Forgot password" instructions. A rerun after a complete or partial run changes nothing already done.
+It sets the first and last name from `name`, split at the last space as Keycloak splits a single name from an
+identity provider (`Maria dos Santos`: first name `Maria dos`, last name `Santos`); a one-word name is the first name
+only. A reused account gets the names only if it has neither, so a name already in Keycloak is never overwritten.
+`authentik_sub` stays for rollback. `scripts/fixtures/authentik-export.example.json` is a made-up example. Run it with
+the credentials of a temporary client that has `realm-admin` (`AUTH_SERVER_ADMIN_CLIENT_ID`/`_SECRET`): the API's own
+admin client may not add anyone to `ADMIN_GROUP`.
+
+Accounts it creates have their address marked verified: the reset mail proves it, and nobody can sign in to the
+account before that. What a moved user sees (tested on 26.8.3): "Forgot password" sends one mail, "Reset password";
+its link opens "Update password", and after it they are signed in. The realm's user profile requires a first and a
+last name, so a user without both is shown "Update account information" after the new password, with any first name
+already filled in. A user with a full name sees no such page. The summary lists the users without a last name.
+Reused accounts keep their state. One reused through the resolutions file with an unverified address is first asked
+to verify it, which is a second mail, before "Update password".
+
+In a cluster, run both steps as Kubernetes Jobs from the API image, which carries the script, with the API's
+environment, that client's credentials and the export mounted (for example at `/export`):
+
+```bash
+alembic upgrade head
+python scripts/migrate_authentik_users.py /export/export.json --dry-run
+```
+
+### Limits and hardening
 
 | Setting | Default | Effect |
 | --- | --- | --- |
@@ -219,12 +414,11 @@ samples the IFC models of the current user. `GET /livez`, `/readyz`, `/health` a
 | `CELERY_TASK_TIME_LIMIT` / `CELERY_TASK_SOFT_TIME_LIMIT` | `1680` / `1500` | Worker task time limits in seconds; keep the hard limit below RabbitMQ's `consumer_timeout` (default 30 min) |
 | `STORAGE_HARD_LIMIT_BYTES`, `STORAGE_USER_QUOTA_BYTES`, `STORAGE_WARN_RATIO` | `1 TB`, `0`, `0.8` | Bucket storage caps (see below) |
 | `STORAGE_RECONCILE_ON_STARTUP` | `true` | Reconcile the storage counters once at startup if they never were |
-| `ADMIN_GROUP`, `ADMIN_SUBJECTS`, `ADMIN_EMAILS` | `firebim-admins`, empty, empty | Who counts as an admin (see [Admin API](#admin-api)) |
 
 Rate-limited responses are 429 `{"detail": ..., "code": "RATE_LIMITED"}` with `Retry-After`,
-`X-RateLimit-Limit` and `X-RateLimit-Remaining`. The rate limiter checks a bearer token's signature, issuer and
-expiry against Authentik's JWKS (cached) and keys the limits on its `sub`, so refreshing a token does not reset the
-budget; a request whose token does not verify is limited per client IP like an anonymous one, even on public routes.
+`X-RateLimit-Limit` and `X-RateLimit-Remaining`. The rate limiter checks an access token's signature, issuer,
+audience and expiry against the authorization server's JWKS (cached), for the Bearer and the DPoP scheme, and keys the
+limits on its `sub`, so refreshing a token does not reset the budget; a request whose token does not verify is limited per client IP like an anonymous one, even on public routes.
 
 Celery tasks are acknowledged when they finish (one message per worker at a time). A task whose worker process dies
 is failed rather than requeued, and the IFC tasks refuse a redelivered message (the whole worker died while running
@@ -272,30 +466,20 @@ before ever running `alembic upgrade` there.
 | `GET /admin/overview` | User counts (total, active, new in 7/30 days, seen in 7 days), IFC/IDS counts by processing state, `StorageSummary` |
 | `GET /admin/users?search=&limit=50&offset=0&sort=created_at\|last_seen_at\|storage_bytes\|username&order=desc\|asc` | `{items: AdminUser[], total}`; `search` matches username or email (case-insensitive), `limit` ≤ 200 |
 | `GET /admin/users/{user_id}` | `AdminUserDetail`: the user, their 10 newest IFC models and IDS files, and a live per-prefix listing of their objects (at most 200 prefixes or 15 s; `storage_by_prefix_complete` is false when it stopped early) |
-| `PATCH /admin/users/{user_id}` `{"is_active": bool}` | `AdminUser`; deactivating yourself is 400 `CANNOT_DEACTIVATE_SELF` |
+| `PATCH /admin/users/{user_id}` `{"is_active": bool}` | `AdminUser`. The one offboarding action: also disables (or enables) the Keycloak account, so the user cannot sign in, and their personal service accounts stop. Deactivating yourself is 400 `CANNOT_DEACTIVATE_SELF`; an administrator's account, which the API may not change in Keycloak, is 409 `ADMIN_ACCOUNT` until they are removed from `ADMIN_GROUP` there |
 | `GET /admin/storage?top=10` | `StorageSummary` plus `top_users` |
 | `POST /admin/storage/reconcile` | Reconciles synchronously and returns `StorageSummary` (409 `RECONCILE_IN_PROGRESS`, 502 `RECONCILE_FAILED`); rate limited as an expensive route. A large bucket can take longer than the webapp proxy waits (120 s): the reconcile still finishes, and until then a retry answers 409. Prefer `python -m app.storage.reconcile` or the CronJob for big buckets |
-| `GET /admin/system` | Build info, environment, database/S3/Celery/Authentik checks and the configured limits |
+| `GET /admin/system` | Build info, environment, database/S3/Celery/authorization server checks and the configured limits |
 
-`GET /users/me` returns `is_admin`. A user is an admin when the verified access token's `groups` claim contains
-`ADMIN_GROUP` (`firebim-admins`). Authentik's default `profile` scope mapping emits `groups` (the names of the user's
-groups), and because the provider sets `include_claims_in_id_token: true` those claims are in the JWT access token
-too. To make someone an admin, add them to the `firebim-admins` group in Authentik (this repo's local blueprint
-creates it for compose; the deployed environments' Authentik configuration must create it too). It takes effect with
-their next access token: up to the access token lifetime (60 minutes with the local blueprint), or at once after
-signing out and back in. If a token has no `groups`
-claim at all, the API asks the OIDC userinfo endpoint (found through discovery at `AUTHENTIK_INTERNAL_URL`, else the
-issuer) with the same token and caches the answer per token for up to 5 minutes.
+Admin routes need all of: a user (not a service account) in `ADMIN_GROUP` (403 `FORBIDDEN`), a token with
+`OIDC_ADMIN_SCOPE`, which Keycloak grants only to the official web client and only after the one-time code (403
+`ADMIN_SCOPE_REQUIRED`), and one of the `ADMIN_REQUIRED_ACR` values (`mfa`; 403 `STEP_UP_REQUIRED`), a second check
+of the same step-up. The web app uses the codes to sign in again with the scope. To make someone an admin, add them
+to the group in Keycloak and have them set up a one-time code (`keycloak/README.md`, "Adding an administrator"); it
+takes effect with their next access token.
 
-To bootstrap the first admin before the group exists, list their Authentik subject (the token's `sub`, shown on the
-user in Authentik) in `ADMIN_SUBJECTS`. Authentik assigns it, so it cannot be claimed by registering. `ADMIN_EMAILS`
-only applies to addresses the identity provider marks verified (`email_verified: true`), and only when the caller's own
-local user is the only one with the address. Authentik's self-enrollment does not verify addresses, so with it an
-email could be registered by anyone before its real owner signs in; the API logs a warning at startup when
-`ADMIN_EMAILS` is set. Prefer the group and keep both lists empty when you can.
-
-`AdminUser.is_admin` is the status this API process last determined for that user (when they called `/users/me` or
-an admin route), and `null` until then. `last_seen_at` comes from `user_activity`, written at most once per 5 minutes
+`AdminUser.is_admin` is the group membership this API process last saw for that user (when they called `/users/me`
+or an admin route), and `null` until then. `last_seen_at` comes from `user_activity`, written at most once per 5 minutes
 per user and process from the authentication dependency (failures are logged, never returned).
 
 ## Telemetry and logs

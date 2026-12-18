@@ -18,6 +18,7 @@ os.environ.setdefault("CELERY_BROKER_URL", "redis://localhost:6379/0")
 os.environ.setdefault("CELERY_RESULT_BACKEND", "redis://localhost:6379/0")
 
 from app.api import lexicon as lexicon_api
+from app.auth.jwt import get_current_active_user
 from app.lexicon import service as lexicon_service
 from app.lexicon.service import LexiconService
 from app.schemas.lexicon import (
@@ -128,7 +129,7 @@ def _build_client(monkeypatch) -> TestClient:
     app = FastAPI()
     app.include_router(lexicon_api.router)
     monkeypatch.setattr(lexicon_api, "service", LexiconService(DummyOntologyRepo(), DummyBuildingRepo()))
-    app.dependency_overrides[lexicon_api.get_current_active_user] = lambda: SimpleNamespace(
+    app.dependency_overrides[get_current_active_user] = lambda: SimpleNamespace(
         id="user-1",
         is_active=True,
     )
@@ -140,7 +141,7 @@ def _build_client_with_repo(monkeypatch) -> tuple[TestClient, DummyOntologyRepo]
     app.include_router(lexicon_api.router)
     repo = DummyOntologyRepo()
     monkeypatch.setattr(lexicon_api, "service", LexiconService(repo, DummyBuildingRepo()))
-    app.dependency_overrides[lexicon_api.get_current_active_user] = lambda: SimpleNamespace(
+    app.dependency_overrides[get_current_active_user] = lambda: SimpleNamespace(
         id="user-1",
         is_active=True,
     )
@@ -379,7 +380,7 @@ def _build_client_with_mapping_repo(monkeypatch) -> tuple[TestClient, DummyMappi
     mapping_repo = DummyMappingRepo()
     monkeypatch.setattr(lexicon_api, "service", LexiconService(DummyOntologyRepo(), DummyBuildingRepo()))
     monkeypatch.setattr(lexicon_api, "mapping_repo", mapping_repo)
-    app.dependency_overrides[lexicon_api.get_current_active_user] = lambda: SimpleNamespace(
+    app.dependency_overrides[get_current_active_user] = lambda: SimpleNamespace(
         id=f"user-{uuid4()}",
         is_active=True,
     )
@@ -393,7 +394,7 @@ def _build_client_with_handshake_repo(monkeypatch) -> tuple[TestClient, DummyHan
     monkeypatch.setattr(lexicon_api, "service", LexiconService(DummyOntologyRepo(), DummyBuildingRepo()))
     monkeypatch.setattr(lexicon_api, "handshake_repo", handshake_repo)
     monkeypatch.setattr(lexicon_api, "mapping_repo", DummyMappingRepo())
-    app.dependency_overrides[lexicon_api.get_current_active_user] = lambda: SimpleNamespace(
+    app.dependency_overrides[get_current_active_user] = lambda: SimpleNamespace(
         id=f"user-{uuid4()}",
         is_active=True,
     )
@@ -587,7 +588,7 @@ def _build_client_with_profile_repo(monkeypatch) -> tuple[TestClient, DummyProfi
     monkeypatch.setattr(lexicon_api, "service", LexiconService(DummyOntologyRepo(), DummyBuildingRepo()))
     monkeypatch.setattr(lexicon_api, "profile_repo", profile_repo)
     monkeypatch.setattr(lexicon_api, "mapping_repo", DummyMappingRepo())
-    app.dependency_overrides[lexicon_api.get_current_active_user] = lambda: SimpleNamespace(
+    app.dependency_overrides[get_current_active_user] = lambda: SimpleNamespace(
         id=f"user-{uuid4()}",
         is_active=True,
     )

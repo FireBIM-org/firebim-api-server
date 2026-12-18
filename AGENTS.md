@@ -2,7 +2,7 @@
 
 FastAPI backend and Celery worker for FireBIM. The frontend is in `firebim-webapp`.
 
-Stack: Python 3.13 with `uv` (not pip or Poetry), PostgreSQL + Alembic, RabbitMQ, S3-compatible storage, Authentik (OIDC).
+Stack: Python 3.13 with `uv` (not pip or Poetry), PostgreSQL + Alembic, RabbitMQ, S3-compatible storage, Keycloak (OIDC; realm configuration in `keycloak/`, image `docker/keycloak/Dockerfile`).
 
 ## Commands
 

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ValidationError
 
-from app.auth.jwt import get_current_active_user
+from app.auth.scopes import ONTOLOGIES_READ, ONTOLOGIES_WRITE, ScopePolicy, scoped_user
 from app.lexicon.service import LexiconService
 from app.models.models import User
 from app.schemas.lexicon import (
@@ -80,6 +80,26 @@ from app.storage.lexicon_profile_repository import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/lexicon", tags=["lexicon"])
+
+# The lexicon is covered by the ontologies scopes. Its authenticated routes need ontologies:read (GET, and POST
+# routes that evaluate, derive or check without storing anything) or ontologies:write (creating, changing and
+# deleting mappings, handshakes and profiles); the public catalog routes need no token.
+scope_policy = ScopePolicy(
+    ONTOLOGIES_READ,
+    ONTOLOGIES_WRITE,
+    read_only=[
+        ("POST", f"/lexicon{path}")
+        for path in (
+            "/mappings/evaluate",
+            "/handshakes/{handshake_id}/next-needed",
+            "/handshakes/{handshake_id}/reconstruction",
+            "/handshakes/{handshake_id}/conformity",
+            "/profiles/{profile_id}/rules/coverage",
+            "/profiles/{profile_id}/graph-coverage",
+        )
+    ],
+)
+lexicon_user = scoped_user(scope_policy)
 
 service = LexiconService()
 mapping_repo = LexiconMappingRepository()
@@ -422,7 +442,7 @@ def validate_mapping(payload: LexiconMappingValidationRequest) -> LexiconMapping
 @router.post("/mappings/evaluate", response_model=LexiconMappingEvaluateResponse)
 def evaluate_mapping(
     payload: LexiconMappingEvaluateRequest,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(lexicon_user),
 ) -> LexiconMappingEvaluateResponse:
     try:
         mapping_payload = (
@@ -453,7 +473,7 @@ def evaluate_mapping(
 @router.post("/mappings", response_model=LexiconMappingResponse, status_code=status.HTTP_201_CREATED)
 def create_mapping(
     payload: LexiconMappingCreateRequest,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(lexicon_user),
 ) -> LexiconMappingResponse:
     try:
         validation = service.validate_mapping(payload=payload)
@@ -480,7 +500,7 @@ def create_mapping(
 
 
 @router.get("/mappings", response_model=LexiconMappingListResponse)
-def list_mappings(current_user: User = Depends(get_current_active_user)) -> LexiconMappingListResponse:
+def list_mappings(current_user: User = Depends(lexicon_user)) -> LexiconMappingListResponse:
     try:
         mappings = mapping_repo.list_mappings(current_user)
         return LexiconMappingListResponse(count=len(mappings), mappings=mappings)
@@ -490,7 +510,7 @@ def list_mappings(current_user: User = Depends(get_current_active_user)) -> Lexi
 
 
 @router.get("/mappings/{mapping_id}", response_model=LexiconMappingResponse)
-def get_mapping(mapping_id: str, current_user: User = Depends(get_current_active_user)) -> LexiconMappingResponse:
+def get_mapping(mapping_id: str, current_user: User = Depends(lexicon_user)) -> LexiconMappingResponse:
     try:
         mapping = mapping_repo.get_mapping(mapping_id, current_user)
         return LexiconMappingResponse(mapping=mapping)
@@ -506,7 +526,7 @@ def get_mapping(mapping_id: str, current_user: User = Depends(get_current_active
 @router.delete("/mappings/{mapping_id}", response_model=LexiconMappingDeleteResponse)
 def delete_mapping(
     mapping_id: str,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(lexicon_user),
 ) -> LexiconMappingDeleteResponse:
     try:
         mapping_repo.delete_mapping(mapping_id, current_user)
@@ -523,7 +543,7 @@ def delete_mapping(
 @router.post("/handshakes", response_model=LexiconHandshakeResponse, status_code=status.HTTP_201_CREATED)
 def create_handshake(
     payload: LexiconHandshakeCreateRequest,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(lexicon_user),
 ) -> LexiconHandshakeResponse:
     try:
         ontology, profile, _rule_profiles, _rule_ids = service.derive_profile(
@@ -570,7 +590,7 @@ def create_handshake(
 @router.get("/handshakes/{handshake_id}", response_model=LexiconHandshakeResponse)
 def get_handshake(
     handshake_id: str,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(lexicon_user),
 ) -> LexiconHandshakeResponse:
     try:
         handshake = handshake_repo.get_handshake(handshake_id, current_user)
@@ -588,7 +608,7 @@ def get_handshake(
 def accept_handshake_payload(
     handshake_id: str,
     payload: LexiconHandshakeAcceptRequest,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(lexicon_user),
 ) -> LexiconHandshakeResponse:
     try:
         handshake = handshake_repo.update_accepted_payload(
@@ -609,7 +629,7 @@ def accept_handshake_payload(
 @router.post("/handshakes/{handshake_id}/next-needed", response_model=LexiconNextNeededResponse)
 def get_handshake_next_needed(
     handshake_id: str,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(lexicon_user),
 ) -> LexiconNextNeededResponse:
     try:
         handshake = handshake_repo.get_handshake(handshake_id, current_user)
@@ -627,7 +647,7 @@ def get_handshake_next_needed(
 def reconstruct_handshake_graph(
     handshake_id: str,
     payload: LexiconHandshakeReconstructionRequest,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(lexicon_user),
 ) -> LexiconReconstructionResponse:
     try:
         handshake = handshake_repo.get_handshake(handshake_id, current_user)
@@ -656,7 +676,7 @@ def reconstruct_handshake_graph(
 def check_handshake_conformity(
     handshake_id: str,
     payload: LexiconHandshakeConformityRequest,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(lexicon_user),
 ) -> LexiconConformityCheckResponse:
     try:
         handshake = handshake_repo.get_handshake(handshake_id, current_user)
@@ -771,7 +791,7 @@ def summarize_execution_profile(payload: LexiconProfileDeriveRequest) -> Lexicon
 @router.post("/profiles", response_model=LexiconProfileResponse, status_code=status.HTTP_201_CREATED)
 async def create_profile(
     request: Request,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(lexicon_user),
 ) -> LexiconProfileResponse:
     try:
         payload = await _parse_request_model(request, LexiconProfileCreateRequest)
@@ -841,7 +861,7 @@ def list_profiles(
     ontology_family: str | None = Query(default=None),
     country: str | None = Query(default=None),
     rule_id: str | None = Query(default=None),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(lexicon_user),
 ) -> LexiconProfileListResponse:
     try:
         profiles = profile_repo.list_profiles(current_user)
@@ -868,7 +888,7 @@ def list_profiles(
 
 
 @router.get("/profiles/{profile_id}", response_model=LexiconProfileResponse)
-def get_profile(profile_id: str, current_user: User = Depends(get_current_active_user)) -> LexiconProfileResponse:
+def get_profile(profile_id: str, current_user: User = Depends(lexicon_user)) -> LexiconProfileResponse:
     try:
         profile_record = profile_repo.get_profile(profile_id, current_user)
         return LexiconProfileResponse(profile_record=profile_record)
@@ -883,7 +903,7 @@ def get_profile(profile_id: str, current_user: User = Depends(get_current_active
 async def update_profile(
     profile_id: str,
     request: Request,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(lexicon_user),
 ) -> LexiconProfileResponse:
     try:
         payload = await _parse_request_model(request, LexiconProfileUpdateRequest)
@@ -920,7 +940,7 @@ async def update_profile(
 @router.delete("/profiles/{profile_id}", response_model=LexiconProfileDeleteResponse)
 def delete_profile(
     profile_id: str,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(lexicon_user),
 ) -> LexiconProfileDeleteResponse:
     try:
         profile_repo.delete_profile(profile_id, current_user)
@@ -936,7 +956,7 @@ def delete_profile(
 def profile_rules_coverage(
     profile_id: str,
     payload: LexiconProfileRulesCoverageRequest,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(lexicon_user),
 ) -> LexiconProfileRulesCoverageResponse:
     try:
         profile_record = profile_repo.get_profile(profile_id, current_user)
@@ -970,7 +990,7 @@ def profile_rules_coverage(
 def profile_graph_coverage(
     profile_id: str,
     payload: LexiconProfileGraphCoverageRequest,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(lexicon_user),
 ) -> LexiconProfileGraphCoverageResponse:
     try:
         profile_record = profile_repo.get_profile(profile_id, current_user)
@@ -994,7 +1014,7 @@ def profile_graph_coverage(
 @router.get("/profiles/{profile_id}/mappings/candidates", response_model=LexiconProfileMappingCandidatesResponse)
 def profile_mapping_candidates(
     profile_id: str,
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(lexicon_user),
 ) -> LexiconProfileMappingCandidatesResponse:
     try:
         profile_record = profile_repo.get_profile(profile_id, current_user)

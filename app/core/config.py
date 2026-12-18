@@ -81,11 +81,43 @@ class Settings(BaseSettings):
             path=self.POSTGRES_DB,
         )
 
-    # Authentik OIDC
-    AUTHENTIK_ISSUER_URL: str = "https://auth.firebim.org/application/o/firebim/"
-    # Optional: internal URL for JWKS fetching when running inside Docker.
-    # If not set, falls back to AUTHENTIK_ISSUER_URL.
-    AUTHENTIK_INTERNAL_URL: str = ""
+    # OpenID Connect authorization server (Keycloak in the deployments; the names are server-neutral).
+    # The issuer every accepted access token must carry in ``iss``.
+    OIDC_ISSUER_URL: str = "https://auth.firebim.org/realms/firebim"
+    # Where discovery and the signing keys (JWKS) are fetched, e.g. the in-cluster service URL of the realm. The
+    # endpoint paths found by discovery are re-based onto this origin. Empty = the issuer URL.
+    OIDC_INTERNAL_URL: str = ""
+    # Every access token's ``aud`` must contain this value.
+    OIDC_AUDIENCE: str = "api.firebim.org"
+    # The first-party-only scope that admin endpoints require (besides membership of ADMIN_GROUP).
+    OIDC_ADMIN_SCOPE: str = "firebim:admin"
+    # Comma-separated ``acr`` values admin endpoints accept (step-up authentication). Keycloak itself issues the admin
+    # scope only after the one-time code (keycloak/realm.yaml); this is the second check. Empty = no check.
+    ADMIN_REQUIRED_ACR: str = "mfa"
+    # The public base URL of this API (scheme and host, as clients call it), used to check the ``htu`` of DPoP proofs.
+    # Empty = the URL of the request as the API receives it.
+    API_PUBLIC_URL: str = ""
+    # Comma-separated client ids of first-party clients: they need no registration in the app registry and have no
+    # user cap.
+    OFFICIAL_CLIENT_IDS: str = "firebim-web"
+    # Distinct users an unapproved third-party app may have before new users are refused (APP_USER_CAP_REACHED).
+    UNAPPROVED_APP_USER_CAP: int = Field(default=25, ge=0)
+    # The authorization server's admin REST API (app/auth/authz_server_admin.py), called with the client credentials
+    # of a narrowly scoped service account.
+    AUTH_SERVER_ADMIN_URL: str = ""
+    AUTH_SERVER_TOKEN_URL: str = ""
+    AUTH_SERVER_ADMIN_CLIENT_ID: str = "firebim-api-admin"
+    AUTH_SERVER_ADMIN_CLIENT_SECRET: SecretStr = Field(default=SecretStr(""))
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def official_client_ids(self) -> list[str]:
+        return _split_csv(self.OFFICIAL_CLIENT_IDS)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def admin_required_acr(self) -> list[str]:
+        return _split_csv(self.ADMIN_REQUIRED_ACR)
 
     # Public ontology registry (firebim.org) used by POST /ontologies/sync.
     # Any URL serving an index in the same format may be used as source_url per request.
@@ -209,22 +241,19 @@ class Settings(BaseSettings):
             return self.LOG_FORMAT
         return "json" if self.ENVIRONMENT in ("staging", "production") else "text"
 
-    # Admin access: members of this Authentik group (JWT `groups` claim). Bootstrap fallbacks: the listed token subjects
-    # (`sub`, assigned by Authentik, so they cannot be claimed by registering), or the listed emails, but only when the
-    # identity provider marks the address verified (`email_verified: true`; Authentik's self-enrollment does not).
+    # Admin access: admin endpoints need a user whose token carries this group in its ``groups`` claim, the
+    # OIDC_ADMIN_SCOPE scope and, when ADMIN_REQUIRED_ACR is set, one of those ``acr`` values (app/auth/admin.py).
     ADMIN_GROUP: str = "firebim-admins"
-    ADMIN_SUBJECTS: str = ""
-    ADMIN_EMAILS: str = ""
 
-    @computed_field  # type: ignore[prop-decorator]
-    @property
-    def admin_subjects(self) -> list[str]:
-        return _split_csv(self.ADMIN_SUBJECTS)
-
-    @computed_field  # type: ignore[prop-decorator]
-    @property
-    def admin_emails(self) -> list[str]:
-        return _split_csv(self.ADMIN_EMAILS, lower=True)
+    # Outgoing mail (app/core/mail.py), used to tell users that company onboarding moved their sign-in. Empty
+    # SMTP_HOST = no mail is sent; onboarding then lists the addresses to tell by hand.
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: str = ""
+    SMTP_PASSWORD: SecretStr = Field(default=SecretStr(""))
+    SMTP_FROM: str = ""
+    # STARTTLS before authenticating; turn off only for a local mail catcher.
+    SMTP_STARTTLS: bool = True
 
 
 settings = Settings()

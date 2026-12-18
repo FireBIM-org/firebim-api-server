@@ -244,6 +244,17 @@ def test_verified_tokens_are_keyed_on_the_subject_not_the_token_or_ip():
     assert not any("token-" in key for key in keys)
 
 
+def test_dpop_scheme_tokens_are_keyed_on_their_subject_too():
+    limiter = GcraRateLimiter()
+    client = TestClient(_app(limiter=limiter))
+    bearer = {"Authorization": "Bearer token-alice"}
+    dpop = {"Authorization": "DPoP token-alice-refreshed", "DPoP": "proof"}
+    assert [client.get("/items", headers=dpop).status_code for _ in range(2)] == [200, 200]
+    assert client.get("/items", headers=bearer).status_code == 200
+    assert client.get("/items", headers=bearer).status_code == 429  # one budget for both schemes
+    assert {key for _, key in limiter._tats} == {"sub:alice"}
+
+
 def test_unverifiable_tokens_count_against_the_client_ip():
     """Invented tokens neither get the authenticated budget nor a fresh bucket per token, even on public routes."""
     limiter = GcraRateLimiter()

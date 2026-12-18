@@ -1,12 +1,14 @@
-"""Bearer token verification for request rate limiting (app/core/rate_limit.py).
+"""Access token verification for request rate limiting (app/core/rate_limit.py).
 
-Checks an Authentik access token's signature, issuer and expiry against the JWKS client that app.auth.jwt caches and
-returns its ``sub``, so rate limits follow the identity rather than the token string. Unlike get_current_user it never
-touches the database and never forces a JWKS refetch for an unknown ``kid``: a flood of invented tokens costs a
-header parse, or at most one signature check, each. If the JWKS cannot be fetched, verification is skipped for a
-short cooldown and such requests are limited per client IP; authentication itself still happens in the routes. The
-cooldown only applies while the shared JWK set cache is empty or expired: once any caller (usually get_current_user)
-has fetched the keys again, verification resumes at once.
+Checks an access token's signature, issuer, audience, algorithm and expiry with the same rules and the same JWKS
+client as get_current_user (app/auth/oidc.py) and returns its ``sub``, so rate limits follow the identity rather than
+the token string. Tokens sent with the Bearer or the DPoP scheme are both keyed on their subject; the DPoP proof
+itself is checked by get_current_user, not here. Unlike get_current_user it never touches the database and never
+forces a JWKS refetch for an unknown ``kid``: a flood of invented tokens costs a header parse, or at most one
+signature check, each. If discovery or the JWKS cannot be fetched, verification is skipped for a short cooldown and
+such requests are limited per client IP; authentication itself still happens in the routes. The cooldown only applies
+while the shared JWK set cache is empty or expired: once any caller (usually get_current_user) has fetched the keys
+again, verification resumes at once.
 """
 
 from __future__ import annotations
@@ -17,12 +19,12 @@ import time
 import jwt
 from anyio import to_thread
 
-from app.auth.jwt import get_jwks_client
-from app.core.config import settings
+from app.auth.oidc import ALGORITHMS, decode_access_token, get_jwks_client, peek_jwks_client
 
 logger = logging.getLogger(__name__)
 
-ALGORITHMS = ["RS256", "ES256"]
+__all__ = ["ALGORITHMS", "verify_subject_sync", "verify_token_subject"]
+
 JWKS_FAILURE_COOLDOWN_SECONDS = 30.0
 
 _jwks_unavailable_until = 0.0
@@ -41,16 +43,17 @@ def verify_subject_sync(token: str, *, jwks_client=None) -> str | None:
         kid = jwt.get_unverified_header(token).get("kid")
     except jwt.PyJWTError:
         return None
-    client = jwks_client or get_jwks_client()
+    client = jwks_client or peek_jwks_client()
     # The cooldown only stops fetches. Keys that another caller has fetched since the failure are used right away.
-    if time.monotonic() < _jwks_unavailable_until and not _has_fresh_jwk_set(client):
+    if time.monotonic() < _jwks_unavailable_until and (client is None or not _has_fresh_jwk_set(client)):
         return None
     try:
-        # Served from the client's JWK set cache; only an expired cache triggers a fetch.
+        # Discovery runs once; the key set is served from the client's JWK set cache, only an expired one is fetched.
+        client = client or get_jwks_client()
         signing_keys = client.get_signing_keys()
     except Exception:
-        # PyJWKClientError for network errors and empty key sets, but e.g. a non-JSON 200 raises JSONDecodeError;
-        # any failure must start the cooldown, or every bearer request would refetch.
+        # PyJWKClientError for network errors, failed discovery and empty key sets, but e.g. a non-JSON 200 raises
+        # JSONDecodeError; any failure must start the cooldown, or every bearer request would refetch.
         _jwks_unavailable_until = time.monotonic() + JWKS_FAILURE_COOLDOWN_SECONDS
         logger.warning("JWKS unavailable; rate limiting bearer requests by client IP for a while", exc_info=True)
         return None
@@ -58,17 +61,10 @@ def verify_subject_sync(token: str, *, jwks_client=None) -> str | None:
     if signing_key is None:
         return None
     try:
-        payload = jwt.decode(
-            token,
-            signing_key.key,
-            algorithms=ALGORITHMS,
-            issuer=settings.AUTHENTIK_ISSUER_URL,
-            options={"verify_aud": False},
-        )
+        payload = decode_access_token(token, signing_key.key)
     except jwt.PyJWTError:
         return None
-    subject = payload.get("sub")
-    return str(subject) if subject else None
+    return str(payload["sub"])
 
 
 async def verify_token_subject(token: str) -> str | None:
@@ -78,6 +74,3 @@ async def verify_token_subject(token: str) -> str | None:
     except jwt.PyJWTError:
         return None  # not even a JWT: no thread hop
     return await to_thread.run_sync(verify_subject_sync, token)
-
-
-__all__ = ["verify_subject_sync", "verify_token_subject"]
