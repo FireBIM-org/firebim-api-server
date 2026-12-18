@@ -1,6 +1,8 @@
 """The Authentik migration script (scripts/migrate_authentik_users.py), against the fake Keycloak."""
 
 import asyncio
+import base64
+import hashlib
 import importlib.util
 import json
 import sys
@@ -55,6 +57,11 @@ def test_migration_dry_run_writes_nothing(keycloak, session, api_users):
         "maria.santos: first name Maria dos, last name Santos",
     ]
     assert summary.no_last_name == ["jonas.lund", "olaf.berg"]
+    assert summary.passwords_carried == ["ingrid.holm"]
+    assert summary.passwords_not_carried == [
+        "jonas.lund: the password is unusable in Authentik",
+        "maria.santos: argon2 hashes are not carried over",
+    ]
     assert set(keycloak.users) == {"kc-dev"}
     assert all(user.subject is None for user in session.exec(select(User)).all())
     assert not any(
@@ -78,9 +85,12 @@ def test_migration_creates_users_links_subjects_and_is_idempotent(keycloak, sess
     assert "lastName" not in by_name["olaf.berg"] and "firstName" not in by_name["olaf.berg"]
     # jonas.lund already had an account without names: it gets the export's one-word name as its first name.
     assert by_name["jonas.lund"]["firstName"] == "Jonas" and "lastName" not in by_name["jonas.lund"]
-    assert "credentials" not in by_name["ingrid.holm"]  # no password: they use "Forgot password"
-    # Created accounts with an address count as verified, so the reset mail is the only mail.
-    assert all(by_name[name]["emailVerified"] is True for name in ("ingrid.holm", "maria.santos", "olaf.berg"))
+    # ingrid.holm keeps her Authentik password; nothing has proven her address, so Keycloak asks for it.
+    assert [c["type"] for c in keycloak.credentials[by_name["ingrid.holm"]["id"]]] == ["password"]
+    assert by_name["ingrid.holm"]["emailVerified"] is False
+    # Accounts without a password count as verified, so the reset mail is the only mail.
+    assert keycloak.credentials[by_name["maria.santos"]["id"]] == []
+    assert all(by_name[name]["emailVerified"] is True for name in ("maria.santos", "olaf.berg"))
     assert keycloak.group_members["group-admins"] == {by_name["ingrid.holm"]["id"]}
     # The admin sets up a one-time code at the first sign-in; the admin pages refuse an account without one.
     assert by_name["ingrid.holm"]["requiredActions"] == ["CONFIGURE_TOTP"]
@@ -89,7 +99,8 @@ def test_migration_creates_users_links_subjects_and_is_idempotent(keycloak, sess
     assert local["jonas.lund"].subject == "kc-jonas"
     assert local["ingrid.holm"].subject == by_name["ingrid.holm"]["id"]
     assert local["ingrid.holm"].authentik_sub == "ak-ingrid.holm"  # kept for rollback
-    assert [entry["username"] for entry in summary.to_email] == ["ingrid.holm", "jonas.lund", "maria.santos"]
+    assert [entry["username"] for entry in summary.sign_in_with_password] == ["ingrid.holm"]
+    assert [entry["username"] for entry in summary.forgot_password] == ["jonas.lund", "maria.santos"]
 
     again = _run(migration.migrate(users, admin, session, dry_run=False))
     assert again.created == []
@@ -97,11 +108,13 @@ def test_migration_creates_users_links_subjects_and_is_idempotent(keycloak, sess
     assert again.subjects_already_set == ["ingrid.holm", "jonas.lund", "olaf.berg"]
     assert again.names_set == []
     assert again.no_last_name == ["jonas.lund", "olaf.berg"]
+    assert again.passwords_carried == []
     assert len(keycloak.users) == 5
 
     migration.print_summary(again)
     out = capsys.readouterr().out
     assert "Forgot password" in out and "maria.santos <maria.santos@acme.test>" in out
+    assert "existing password" in out and "ingrid.holm <ingrid.holm@firebim.test>" in out
 
 
 @pytest.mark.parametrize(
@@ -343,3 +356,128 @@ def test_load_export_without_names(tmp_path):
     path = tmp_path / "export.json"
     path.write_text(json.dumps([{"username": "x", "email": "x@firebim.test"}, {"username": "y", "name": None}]))
     assert [user.name for user in migration.load_export(path)] == [None, None]
+
+
+# --- passwords carried over from Authentik -------------------------------------------------------------------------
+
+PASSWORD = "example-password-1"
+SALT = "ExampleSaltNotReal0001"
+
+
+def _django_hash(password=PASSWORD, salt=SALT, iterations=1_000_000, algorithm="pbkdf2_sha256"):
+    key = base64.b64encode(hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), iterations, 32)).decode()
+    return f"{algorithm}${iterations}${salt}${key}"
+
+
+@pytest.mark.parametrize("iterations", [1_000_000, 870_000])
+def test_a_django_hash_becomes_a_credential_keycloak_verifies_the_same_way(iterations):
+    stored = _django_hash(iterations=iterations)
+    credential, reason = migration.password_credential(stored)
+    assert reason is None
+    data, secret = json.loads(credential["credentialData"]), json.loads(credential["secretData"])
+    assert (credential["type"], data["algorithm"], data["hashIterations"]) == ("password", "pbkdf2-sha256", iterations)
+    # What Keycloak computes: PBKDF2-HMAC-SHA256 over the base64-decoded salt, a key as long as the stored one.
+    salt = base64.b64decode(secret["salt"])
+    assert salt == SALT.encode()
+    key = hashlib.pbkdf2_hmac("sha256", PASSWORD.encode(), salt, data["hashIterations"], 32)
+    assert base64.b64encode(key).decode() == secret["value"]
+
+
+@pytest.mark.parametrize(
+    ("stored", "reason"),
+    [
+        (None, None),
+        ("", None),
+        ("!AbCdEfGh", "the password is unusable in Authentik"),
+        ("argon2$argon2id$v=19$m=102400,t=2,p=8$c2FsdA$aGFzaA", "argon2 hashes are not carried over"),
+        (_django_hash(algorithm="pbkdf2_sha1"), "pbkdf2_sha1 hashes are not carried over"),
+        ("ZXeKrENl7YLwtS5hV8b7ysunrou4xrskPMDVjqQCMSo=", "the password is not a Django hash"),
+        ("pbkdf2_sha256$many$salt$aGFzaA==", "the pbkdf2_sha256 hash is malformed"),
+        ("pbkdf2_sha256$1000$salt$not base64!", "the pbkdf2_sha256 hash is malformed"),
+        ("pbkdf2_sha256$1000$salt$aGFzaA==", "the pbkdf2_sha256 hash is malformed"),  # not 32 bytes
+    ],
+    ids=["none", "empty", "unusable", "argon2", "sha1", "bare-hash", "bad-iterations", "bad-base64", "short-key"],
+)
+def test_passwords_that_are_not_carried_over(stored, reason):
+    assert migration.password_credential(stored) == (None, reason)
+    if stored and reason:
+        assert stored.rsplit("$", 1)[-1] not in reason
+
+
+def test_a_reused_account_never_gets_the_exported_password(keycloak, session):
+    account = keycloak.add_user("jonas.lund@firebim.test", "jonas.lund@firebim.test", user_id="kc-jonas")
+    users = [migration.ExportedUser("jonas.lund", "jonas.lund@firebim.test", True, False, password=_django_hash())]
+    summary = _run(migration.migrate(users, keycloak.admin(), session, dry_run=False))
+    assert summary.reused == ["jonas.lund"] and summary.passwords_carried == []
+    assert summary.passwords_not_carried == [
+        "jonas.lund: the Keycloak account exists, and its credentials are left as they are"
+    ]
+    assert keycloak.credentials.get(account, []) == []
+    assert [entry["username"] for entry in summary.forgot_password] == ["jonas.lund"]
+
+
+def test_a_rerun_reuses_the_unverified_account_it_created_and_writes_no_password(keycloak, session):
+    users = [migration.ExportedUser("maria", "maria@acme.test", True, False, password=_django_hash())]
+    first = _run(migration.migrate(users, keycloak.admin(), session, dry_run=False))
+    assert first.passwords_carried == ["maria"] and first.no_local_user == ["maria"]
+    posts = len([r for r in keycloak.requests if r.method == "POST" and r.url.path.endswith("/users")])
+    again = _run(migration.migrate(users, keycloak.admin(), session, dry_run=False))
+    assert again.conflicts == [] and again.reused == ["maria"] and again.passwords_carried == []
+    assert [entry["username"] for entry in again.sign_in_with_password] == ["maria"]
+    assert len([r for r in keycloak.requests if r.method == "POST" and r.url.path.endswith("/users")]) == posts
+
+
+def test_an_unverified_account_someone_registered_is_still_a_conflict(keycloak, session):
+    account = keycloak.add_user("maria@acme.test", "maria@acme.test", user_id="kc-maria", email_verified=False)
+    keycloak.credentials[account] = [
+        {
+            "id": "p",
+            "type": "password",
+            "credentialData": json.dumps({"algorithm": "pbkdf2-sha512", "hashIterations": 210000}),
+        }
+    ]
+    users = [migration.ExportedUser("maria", "maria@acme.test", True, False, password=_django_hash())]
+    summary = _run(migration.migrate(users, keycloak.admin(), session, dry_run=False))
+    assert summary.conflicts == ["maria: Keycloak user kc-maria has this address, but it is not verified"]
+
+
+def test_an_admin_with_a_carried_over_password_still_sets_up_a_one_time_code(keycloak, session):
+    users = [migration.ExportedUser("ingrid", "ingrid@firebim.test", True, True, password=_django_hash())]
+    _run(migration.migrate(users, keycloak.admin(), session, dry_run=False))
+    account = next(user for user in keycloak.users.values() if user["username"] == "ingrid")
+    assert account["requiredActions"] == ["CONFIGURE_TOTP"]
+    assert [c["type"] for c in keycloak.credentials[account["id"]]] == ["password"]
+
+
+def test_no_hash_appears_in_any_output(keycloak, session, capsys, caplog, tmp_path):
+    good, odd = _django_hash(), "pbkdf2_sha256$12$" + SALT + "$c2hvcnQ="
+    users = [
+        migration.ExportedUser("a", "a@firebim.test", True, False, password=good),
+        migration.ExportedUser("b", "b@firebim.test", True, False, password=odd),
+        migration.ExportedUser(
+            "c", "c@firebim.test", True, False, password="ZXeKrENl7YLwtS5hV8b7ysunrou4xrskPMDVjqQCMSo="
+        ),
+    ]
+    for dry_run in (True, False):
+        summary = _run(migration.migrate(users, keycloak.admin(), session, dry_run=dry_run))
+        migration.print_summary(summary)
+        print(json.dumps(summary.as_dict()))
+        print(repr(users))
+    text = capsys.readouterr().out + caplog.text
+    for secret in (
+        good,
+        odd,
+        SALT,
+        good.rsplit("$", 1)[-1],
+        "c2hvcnQ=",
+        "ZXeKrENl7YLwtS5hV8b7ysunrou4xrskPMDVjqQCMSo=",
+    ):
+        assert secret not in text
+
+
+def test_the_export_password_must_be_text(tmp_path):
+    path = tmp_path / "export.json"
+    path.write_text(json.dumps([{"username": "x", "password": 12345}]))
+    with pytest.raises(ValueError) as error:
+        migration.load_export(path)
+    assert "12345" not in str(error.value)

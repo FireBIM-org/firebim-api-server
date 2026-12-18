@@ -1,11 +1,14 @@
-"""Move the users exported from Authentik to Keycloak (design "Migration from Authentik", steps 2 to 5).
+"""Move the users exported from Authentik to Keycloak (docs/auth-design.md, "Migration from Authentik", steps 2 to 5).
 
     uv run python scripts/migrate_authentik_users.py scripts/fixtures/authentik-export.example.json --dry-run
     uv run python scripts/migrate_authentik_users.py export.json
 
-The export is a JSON list of ``{"username", "email", "is_active", "is_admin", "name", "authentik_sub"}`` (step 2);
-``name`` (Authentik's full name) and ``authentik_sub`` (the subject Authentik put in tokens, as in
-``users.authentik_sub``) are optional and may be null.
+The export is a JSON list of ``{"username", "email", "is_active", "is_admin", "name", "authentik_sub", "password"}``
+(step 2); ``name`` (Authentik's full name), ``authentik_sub`` (the subject Authentik put in tokens, as in
+``users.authentik_sub``) and ``password`` (Authentik's stored password exactly as it is, Django's
+``algorithm$iterations$salt$hash``) are optional and may be null. A Django ``pbkdf2_sha256`` hash is carried over as the
+account's password, so the user signs in with the password they had; anything else (none, unusable, another
+algorithm) is not, and the user chooses "Forgot password". The script never prints or logs a hash.
 
 The script first plans every user, and writes nothing unless the whole plan is free of conflicts:
 
@@ -20,16 +23,20 @@ The script first plans every user, and writes nothing unless the whole plan is f
 
 Then, for each planned user, it
 
-- creates the account through the admin API, enabled as in Authentik, without a password and with its address marked
-  verified (the "Forgot password" mail proves it), or leaves a reused account as it is (step 3);
+- creates the account through the admin API, enabled as in Authentik, either with the carried-over password and its
+  address not verified (nothing has proven it, so Keycloak asks for it at the first sign-in), or without a password and
+  with its address verified (the "Forgot password" mail proves it); a reused account is left as it is, and never
+  gets a password from the export (step 3);
 - sets the first and last name from ``name``, split at the last space as Keycloak splits a single name from an
   identity provider; one word is the first name only. A reused account gets them only if it has neither name yet;
 - adds active admins to ADMIN_GROUP, which reaches the API in the ``groups`` claim, and has them set up a one-time code
   at their first sign-in (step 5); an inactive one gets no admin rights;
 - sets ``users.subject`` of the API's user to the account's id (step 4; run the Alembic migration 7c1e4f2a9b10 first).
 
-Running it again after a complete or partial run changes nothing that is already done. It prints a summary and the
-users to email with the "Forgot password" instructions (step 7). ``--dry-run`` only reads: it prints the plan and
+Running it again after a complete or partial run changes nothing that is already done: an account this script
+created with a carried-over password, still unverified, is recognised by that password's algorithm and iteration count
+and reused. It prints a summary and the users to email, split into those who sign in with their existing password and
+those who choose "Forgot password" (step 7). ``--dry-run`` only reads: it prints the plan and
 writes nothing. The summary lists the users left without a last name: Keycloak asks them for it at their first
 sign-in (README, "Moving users from Authentik").
 
@@ -43,6 +50,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
+import binascii
 import json
 import sys
 from collections import Counter, defaultdict
@@ -69,6 +78,8 @@ class ExportedUser:
     is_admin: bool
     name: str | None = None
     authentik_sub: str | None = None
+    # Authentik's stored password (a hash); never shown, also not in the dataclass's repr.
+    password: str | None = field(default=None, repr=False)
 
 
 @dataclass
@@ -84,9 +95,13 @@ class Summary:
     subjects_set: list[str] = field(default_factory=list)
     subjects_already_set: list[str] = field(default_factory=list)
     no_local_user: list[str] = field(default_factory=list)
+    passwords_carried: list[str] = field(default_factory=list)
+    passwords_not_carried: list[str] = field(default_factory=list)
     conflicts: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
-    to_email: list[dict[str, str]] = field(default_factory=list)
+    # The users to email: those who sign in with their existing password, and those who choose "Forgot password".
+    sign_in_with_password: list[dict[str, str]] = field(default_factory=list)
+    forgot_password: list[dict[str, str]] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         return dict(self.__dict__)
@@ -107,6 +122,9 @@ def load_export(path: Path) -> list[ExportedUser]:
         authentik_sub = item.get("authentik_sub")
         if authentik_sub is not None and not isinstance(authentik_sub, str):
             raise ValueError(f"The authentik_sub of {username} must be a string or null")
+        password = item.get("password")
+        if password is not None and not isinstance(password, str):
+            raise ValueError(f"The password of {username} must be a string or null")
         users.append(
             ExportedUser(
                 username=username,
@@ -115,9 +133,77 @@ def load_export(path: Path) -> list[ExportedUser]:
                 is_admin=bool(item.get("is_admin", False)),
                 name=name,
                 authentik_sub=authentik_sub.strip() or None if authentik_sub else None,
+                password=password or None,
             )
         )
     return users
+
+
+# Django's PBKDF2 with HMAC-SHA256, and the Keycloak hash provider that computes the same thing.
+DJANGO_PBKDF2_SHA256 = "pbkdf2_sha256"
+KEYCLOAK_PBKDF2_SHA256 = "pbkdf2-sha256"
+PBKDF2_SHA256_KEY_BYTES = 32
+
+
+def password_credential(stored: str | None) -> tuple[dict[str, Any] | None, str | None]:
+    """``(credential, reason)``: Keycloak's representation of an imported password for a Django ``pbkdf2_sha256``
+    hash, or why there is none (None when there was no password at all). The reason never contains the hash.
+
+    Django derives a 32-byte key with PBKDF2-HMAC-SHA256 from the password, using the salt string's bytes as they
+    are, and stores ``pbkdf2_sha256$<iterations>$<salt>$<base64 key>``. Keycloak's ``pbkdf2-sha256`` provider derives
+    the same key from the salt it decodes from base64 and compares the base64 key, so the salt is base64-encoded and
+    the rest is kept."""
+    if not stored:
+        return None, None
+    if stored.startswith("!"):
+        return None, "the password is unusable in Authentik"
+    algorithm, separator, rest = stored.partition("$")
+    if not separator:
+        return None, "the password is not a Django hash"
+    if algorithm != DJANGO_PBKDF2_SHA256:
+        return None, f"{algorithm} hashes are not carried over"
+    parts = rest.split("$")
+    if len(parts) != 3 or not parts[0].isdigit() or int(parts[0]) <= 0 or not parts[1]:
+        return None, f"the {DJANGO_PBKDF2_SHA256} hash is malformed"
+    iterations, salt, key = int(parts[0]), parts[1], parts[2]
+    try:
+        if len(base64.b64decode(key, validate=True)) != PBKDF2_SHA256_KEY_BYTES:
+            return None, f"the {DJANGO_PBKDF2_SHA256} hash is malformed"
+    except binascii.Error:
+        return None, f"the {DJANGO_PBKDF2_SHA256} hash is malformed"
+    credential = {
+        "type": "password",
+        "temporary": False,
+        "credentialData": json.dumps(
+            {"hashIterations": iterations, "algorithm": KEYCLOAK_PBKDF2_SHA256, "additionalParameters": {}}
+        ),
+        "secretData": json.dumps(
+            {
+                "value": key,
+                "salt": base64.b64encode(salt.encode("utf-8")).decode("ascii"),
+                "additionalParameters": {},
+            }
+        ),
+    }
+    return credential, None
+
+
+async def _created_by_an_earlier_run(admin: AuthServerAdmin, account_id: str, user: ExportedUser) -> bool:
+    """Whether an unverified account is the one an earlier run created with the export's password: its only
+    credential is a password of the same algorithm and iteration count. A person who registered with this address
+    themselves would have the realm's own algorithm."""
+    credential, _ = password_credential(user.password)
+    if credential is None:
+        return False
+    wanted = json.loads(credential["credentialData"])
+    stored = await admin.user_credentials(account_id)
+    if len(stored) != 1 or stored[0].get("type") != "password":
+        return False
+    try:
+        data = json.loads(stored[0].get("credentialData") or "{}")
+    except ValueError:
+        return False
+    return data.get("algorithm") == wanted["algorithm"] and data.get("hashIterations") == wanted["hashIterations"]
 
 
 def load_resolutions(path: Path | None, users: list[ExportedUser]) -> dict[str, str]:
@@ -222,7 +308,7 @@ async def _target(
     address = (account.get("email") or "").lower()
     if not user.email or address != user.email.lower():
         return f"Keycloak user {account_id} matches but has another address ({account.get('email')})", None, ""
-    if not account.get("emailVerified"):
+    if not account.get("emailVerified") and not await _created_by_an_earlier_run(admin, account_id, user):
         return f"Keycloak user {account_id} has this address, but it is not verified", None, ""
     owner = _linked_elsewhere(db, account_id, local)
     if owner is not None:
@@ -313,6 +399,7 @@ async def migrate(
         try:
             first_name, last_name = split_name(user.name)
             first, last, named = _names_after(planned.account, first_name, last_name)
+            credential, reason = password_credential(user.password)
             if planned.action == "create":
                 subject = None
                 if write:
@@ -322,13 +409,24 @@ async def migrate(
                         enabled=user.is_active,
                         first_name=first_name,
                         last_name=last_name,
+                        password=credential,
                     )
                 summary.created.append(user.username)
+                has_password = credential is not None
+                if has_password:
+                    summary.passwords_carried.append(user.username)
+                elif reason:
+                    summary.passwords_not_carried.append(f"{user.username}: {reason}")
             else:
                 subject = planned.account["id"]
                 if named and write:
                     await admin.set_user_names(planned.account, first_name=first_name, last_name=last_name)
                 summary.reused.append(user.username)
+                has_password = any(stored.get("type") == "password" for stored in await admin.user_credentials(subject))
+                if user.password:
+                    summary.passwords_not_carried.append(
+                        f"{user.username}: the Keycloak account exists, and its credentials are left as they are"
+                    )
             if named:
                 summary.names_set.append(
                     f"{user.username}: first name {first}" + (f", last name {last}" if last else "")
@@ -358,7 +456,8 @@ async def migrate(
                 summary.subjects_set.append(user.username)
 
             if user.is_active and user.email:
-                summary.to_email.append({"username": user.username, "email": user.email})
+                entry = {"username": user.username, "email": user.email}
+                (summary.sign_in_with_password if has_password else summary.forgot_password).append(entry)
         except AuthServerError as exc:
             db.rollback()
             summary.errors.append(f"{user.username}: {exc}")
@@ -385,20 +484,25 @@ def print_summary(summary: Summary) -> None:
         ("users.subject set", summary.subjects_set),
         ("users.subject already set", summary.subjects_already_set),
         ("No API user (nothing to link)", summary.no_local_user),
+        ("Passwords carried over", summary.passwords_carried),
+        ("Passwords not carried over", summary.passwords_not_carried),
         ("Errors", summary.errors),
     ):
         print(f"  {label}: {len(names)}")
         for name in names:
             print(f"    - {name}")
+    print("\nEmail these users: they sign in with their existing password, then confirm their address:")
+    for entry in summary.sign_in_with_password:
+        print(f"  {entry['username']} <{entry['email']}>")
     print('\nEmail these users and ask them to choose "Forgot password" on the sign-in page:')
-    for entry in summary.to_email:
+    for entry in summary.forgot_password:
         print(f"  {entry['username']} <{entry['email']}>")
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Move users exported from Authentik to Keycloak.")
     parser.add_argument(
-        "export", type=Path, help="JSON list of {username, email, is_active, is_admin, name, authentik_sub}"
+        "export", type=Path, help="JSON list of {username, email, is_active, is_admin, name, authentik_sub, password}"
     )
     parser.add_argument(
         "--resolutions", type=Path, help='JSON object: export username -> Keycloak user id to link, or "skip"'

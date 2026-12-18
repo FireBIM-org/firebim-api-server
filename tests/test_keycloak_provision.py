@@ -16,16 +16,23 @@ REALM = "firebim"
 
 
 class FakeAdmin:
-    """The few Admin REST API paths protect_company_providers uses, with one page of organizations."""
+    """The few Admin REST API paths protect_company_providers and protect_sign_in_provider_claim use, with one page
+    of organizations."""
 
     base_url = "http://keycloak.test"
 
-    def __init__(self, organizations, providers):
+    def __init__(self, organizations, providers, basic_mappers=None):
         self.organizations = organizations
         self.providers = {provider["alias"]: provider for provider in providers}
+        self.basic_mappers = basic_mappers if basic_mappers is not None else [_sign_in_provider_mapper()]
         self.puts = []
+        self.mapper_writes = []
 
     def get(self, path, params=None):
+        if path == f"/{REALM}/client-scopes":
+            return [{"id": "basic-id", "name": "basic"}, {"id": "email-id", "name": "email"}]
+        if path == f"/{REALM}/client-scopes/basic-id/protocol-mappers/models":
+            return copy.deepcopy(self.basic_mappers)
         if path == f"/{REALM}/organizations":
             return [{k: v for k, v in org.items() if k != "links"} for org in self.organizations]
         match = re.fullmatch(rf"/{REALM}/organizations/([^/]+)/identity-providers", path)
@@ -36,10 +43,20 @@ class FakeAdmin:
         return copy.deepcopy(self.providers[match.group(1)])
 
     def call(self, method, path, json=None, **kwargs):
+        if "/protocol-mappers/" in path:
+            self.mapper_writes.append(method)
+            self.basic_mappers = [m for m in self.basic_mappers if m["name"] != json["name"]] + [{"id": "m1", **json}]
+            return
         assert method == "PUT"
         alias = path.rsplit("/", 1)[-1]
         self.puts.append(alias)
         self.providers[alias] = copy.deepcopy(json)
+
+
+def _sign_in_provider_mapper(**config):
+    mapper = copy.deepcopy(provision.SIGN_IN_PROVIDER_MAPPER)
+    mapper["config"].update(config)
+    return {"id": "m1", **mapper}
 
 
 def _org(org_id, links, *domains, unverified=()):
@@ -133,3 +150,20 @@ def test_main_fails_with_the_problems(monkeypatch, tmp_path):
     assert kc.puts == []
     provision.protect_company_providers(kc, REALM, check=False)
     provision.main(["--check", str(realm_file)])
+
+
+@pytest.mark.parametrize(
+    ("mappers", "write"),
+    [([], "POST"), ([_sign_in_provider_mapper(**{"lightweight.claim": "false"})], "PUT")],
+    ids=["missing", "changed"],
+)
+def test_the_idp_claim_is_put_into_the_basic_scope(mappers, write):
+    kc = FakeAdmin([], [], basic_mappers=mappers)
+    assert provision.protect_sign_in_provider_claim(kc, REALM, check=True) == [
+        "client scope basic: the mapper 'identity provider' (claim idp) is missing or changed"
+    ]
+    assert kc.mapper_writes == []
+    assert provision.protect_sign_in_provider_claim(kc, REALM, check=False) == []
+    assert kc.mapper_writes == [write]
+    assert provision.protect_sign_in_provider_claim(kc, REALM, check=True) == []
+    assert kc.mapper_writes == [write]
