@@ -1,6 +1,6 @@
 """Who may use the admin endpoints, and the ``require_admin`` dependency for /admin.
 
-An admin request needs all of (design "First-party-only functions"):
+An admin request needs all of (docs/auth-design.md, "First-party-only functions"):
 
 1. a user principal (service accounts are never admins) in ADMIN_GROUP (the token's ``groups`` claim, resolved into
    the principal); otherwise 403 ``FORBIDDEN``;
