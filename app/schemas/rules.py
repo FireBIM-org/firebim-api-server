@@ -1,6 +1,6 @@
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class RuleElementPayload(BaseModel):
@@ -67,6 +67,36 @@ class RuleDraft(BaseModel):
         }
 
 
+class RuleJsonElement(RuleElementPayload):
+    """A rule element inside a rule the API returns. Keys beyond the payload fields, such as the decompiler's
+    node_type, are passed through."""
+
+    model_config = ConfigDict(extra="allow")
+
+
+class RuleJson(BaseModel):
+    """A rule as the API returns it (decompiled, assembled or edited): RuleDraft's fields, with `entry` unset when
+    the stored rule names none. Other keys are passed through."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    entry: str | None = None
+    elements: list[RuleJsonElement] = Field(default_factory=list)
+    title: str | None = None
+    description: str | None = None
+    source: dict | None = None
+
+
+class RulesHealthResponse(BaseModel):
+    """GET /rules/health: the rule builder works (it built a test rule element)."""
+
+    status: str
+    rule_element_id: str
+    target: str | None = None
+    operator: str | None = None
+
+
 class RuleEnvelope(BaseModel):
     rule: RuleDraft
 
@@ -108,7 +138,7 @@ class RuleDecompileRequest(BaseModel):
 
 
 class RuleDecompileResponse(BaseModel):
-    rule: dict | None = None
+    rule: RuleJson | None = None
     success: bool = True
     error: str | None = None
     message: str | None = None
@@ -139,7 +169,7 @@ class RuleFetchRequest(BaseModel):
 class RuleFetchResponse(BaseModel):
     graph_uri: str
     ttl: str = ""
-    rule: dict | None = None
+    rule: RuleJson | None = None
     success: bool = True
     error: str | None = None
     message: str | None = None
@@ -327,7 +357,7 @@ class RuleConnectResponse(BaseModel):
     updated: bool
     overwritten: bool
     previous_target_id: str | None = None
-    rule: dict
+    rule: RuleJson
 
 
 class RuleDisconnectRequest(BaseModel):
@@ -339,7 +369,7 @@ class RuleDisconnectRequest(BaseModel):
 class RuleDisconnectResponse(BaseModel):
     updated: bool
     previous_target_id: str | None = None
-    rule: dict
+    rule: RuleJson
 
 
 class RuleCompletenessRequest(BaseModel):
@@ -368,7 +398,7 @@ class RuleForceEndResponse(BaseModel):
     updated: bool
     filled_count: int
     created_node_ids: list[str]
-    rule: dict
+    rule: RuleJson
 
 
 class RuleElementJson(RuleElementPayload):
@@ -405,7 +435,7 @@ class RuleAssembleRequest(BaseModel):
 
 
 class RuleAssembleResponse(BaseModel):
-    rule: dict | None = None
+    rule: RuleJson | None = None
     element_count: int = 0
     complete: bool = False
     open: bool = False
@@ -422,7 +452,7 @@ class RuleAssembleResponse(BaseModel):
 
 
 class RuleAssembleCompileResponse(BaseModel):
-    rule: dict | None = None
+    rule: RuleJson | None = None
     rule_id: str
     element_count: int = 0
     ttl: str = ""

@@ -26,6 +26,8 @@ Stack: Python 3.13 with `uv` (not pip or Poetry), PostgreSQL + Alembic, RabbitMQ
 - After any change to routes, parameters, request/response schemas or their descriptions, run `make openapi` and commit the regenerated `openapi.json` in the same PR. CI fails if regenerating changes the file.
 - `make openapi` writes the canonical form (`scripts/format_openapi.py`: 2-space indent, non-ASCII written as itself, trailing newline). The webapp keeps a byte-identical copy and checks it with the same script, so keep the two copies of that script the same.
 - Say in the PR description that the API contract changed, so the webapp can pick it up.
+- Error responses raised outside the route handlers (auth, rate limit, body limit, storage cap, app management) are added to the schema by rule in `app/core/openapi_errors.py`. Every error `code` the API sends must be in its `ERROR_CODES`, and only those; `tests/test_openapi_errors.py` scans `app/` and fails otherwise. Error bodies may carry extra fields, so add new fields rather than changing `detail` or `code`.
+- The API contract workflow (`.github/workflows/api-contract.yml`) compares `openapi.json` with the base commit of the PR's test merge using oasdiff and fails on changes that break clients: a removed endpoint or field, a newly required parameter, a narrower or changed type. If the break is intended, add the `breaking-api-change` label and say in the PR description what clients must change. The label does not override a failure of oasdiff itself, such as an unreadable spec. The job summary lists every change.
 
 ## Local stack
 
@@ -50,7 +52,7 @@ Stack: Python 3.13 with `uv` (not pip or Poetry), PostgreSQL + Alembic, RabbitMQ
 ## Operations-owned files
 
 These files are listed in [.github/CODEOWNERS](.github/CODEOWNERS) and need review from their owner:
-`.github/workflows/`, `.github/dependabot.yml`, `docker/`, `.dockerignore`, `k8s/`, `app/api/health.py`, `app/auth/`, `app/core/`, `scripts/generate_openai.py`, `scripts/format_openapi.py`, `alembic.ini`, `docker-compose.yml`, `Makefile`.
+`.github/workflows/`, `.github/dependabot.yml`, `docker/`, `.dockerignore`, `k8s/`, `app/api/health.py`, `app/auth/`, `keycloak/`, `app/api/developer.py`, `app/api/admin_apps.py`, `app/api/admin_organizations.py`, `app/api/authorized_apps.py`, `scripts/migrate_authentik_users.py`, `app/core/`, `app/main.py`, `scripts/generate_openai.py`, `scripts/format_openapi.py`, `alembic.ini`, `docker-compose.yml`, `Makefile`.
 
 - Change them only when the task requires it, and say so in the PR description.
 - A new environment variable or service dependency affects production: add it to `.env.example` and call it out in the PR.
