@@ -23919,7 +23919,8 @@
         "properties": {
           "published": {
             "type": "boolean",
-            "title": "Published"
+            "title": "Published",
+            "description": "True when the rule was stored. False when storing it failed: nothing was saved, `success` is false and `error` and `message` say why; publishing again may work. A rule with errors is answered with 400."
           },
           "rule_id": {
             "anyOf": [
@@ -23970,6 +23971,14 @@
             ],
             "title": "Label"
           },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "description": "Lint warnings about the rule; they never block publishing. Set whether or not it was stored."
+          },
           "success": {
             "type": "boolean",
             "title": "Success",
@@ -24007,7 +24016,8 @@
         "required": [
           "published"
         ],
-        "title": "RulePublishResponse"
+        "title": "RulePublishResponse",
+        "description": "The result of publishing a rule. A 200 does not mean the rule was stored: check `published`."
       },
       "RuleTermDescriptor": {
         "properties": {
