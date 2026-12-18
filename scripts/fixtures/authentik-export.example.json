@@ -1,6 +1,10 @@
 [
-  {"username": "ingrid.holm", "email": "ingrid.holm@firebim.test", "is_active": true, "is_admin": true, "name": "Ingrid Holm", "authentik_sub": "ak-ingrid.holm"},
-  {"username": "jonas.lund", "email": "jonas.lund@firebim.test", "is_active": true, "is_admin": false, "name": "Jonas", "authentik_sub": "ak-jonas.lund"},
-  {"username": "maria.santos", "email": "maria.santos@acme.test", "is_active": true, "is_admin": false, "name": " Maria  dos Santos "},
+  {"username": "ingrid.holm", "email": "ingrid.holm@firebim.test", "is_active": true, "is_admin": true, "name": "Ingrid Holm", "authentik_sub": "ak-ingrid.holm",
+   "_note": "made up: the hash of the made-up password example-password-1, not anyone's real password",
+   "password": "pbkdf2_sha256$1000000$ExampleSaltNotReal0001$ZXeKrENl7YLwtS5hV8b7ysunrou4xrskPMDVjqQCMSo="},
+  {"username": "jonas.lund", "email": "jonas.lund@firebim.test", "is_active": true, "is_admin": false, "name": "Jonas", "authentik_sub": "ak-jonas.lund",
+   "password": "!unusable-example"},
+  {"username": "maria.santos", "email": "maria.santos@acme.test", "is_active": true, "is_admin": false, "name": " Maria  dos Santos ",
+   "password": "argon2$argon2id$v=19$m=102400,t=2,p=8$example$example"},
   {"username": "olaf.berg", "email": "olaf.berg@firebim.test", "is_active": false, "is_admin": false, "name": null, "authentik_sub": "ak-olaf.berg"}
 ]
