@@ -21,11 +21,27 @@
 # Authentication, tokens, DPoP and scopes
 /app/auth/                   @KaareH
 
+# Keycloak realm configuration, its provisioning script and the login theme
+/keycloak/                   @KaareH
+
+# Endpoints that change OAuth clients, app approvals, organization admins and company
+# sign-in in Keycloak
+/app/api/developer.py            @KaareH
+/app/api/admin_apps.py           @KaareH
+/app/api/admin_organizations.py  @KaareH
+/app/api/authorized_apps.py      @KaareH
+
+# One-off move of the users from Authentik; runs with realm-administrator rights
+/scripts/migrate_authentik_users.py  @KaareH
+
 # Settings, CORS, security headers, rate and body limits, URL guard, telemetry
 /app/core/                   @KaareH
 
+# Application wiring: which middleware runs in which order, and the routers
+/app/main.py                 @KaareH
+
 # OpenAPI spec generation (the webapp's API client is generated from its output)
-/scripts/generate_openai.py  @KaareH
+/scripts/generate_openapi.py  @KaareH
 
 # Database migration and local stack configuration, build targets
 /alembic.ini                 @KaareH

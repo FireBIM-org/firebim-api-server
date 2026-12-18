@@ -7,6 +7,7 @@ import os
 import re
 import unicodedata
 from collections.abc import Iterator
+from typing import Any
 from urllib.parse import quote
 
 from botocore.exceptions import BotoCoreError, ClientError
@@ -105,6 +106,16 @@ async def upload_file_to_s3(
     except BaseException:
         await run_in_threadpool(reservation.release)
         raise
+
+
+def file_download_responses(media_type: str, description: str) -> dict[int | str, dict[str, Any]]:
+    """OpenAPI `responses` for a route that returns s3_download_response: a binary file of `media_type`."""
+    return {
+        200: {
+            "description": description,
+            "content": {media_type: {"schema": {"type": "string", "format": "binary"}}},
+        }
+    }
 
 
 async def s3_download_response(

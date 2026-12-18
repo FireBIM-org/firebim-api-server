@@ -5,6 +5,22 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 
+class CheckSolverInfo(BaseModel):
+    mode: str
+    description: str
+    implemented: bool
+
+
+class ChecksHealthResponse(BaseModel):
+    """GET /checks/health: the check modes and solvers this API offers."""
+
+    status: str
+    graph_uri_example: str
+    modes: list[str]
+    default_solver: str
+    solvers: list[CheckSolverInfo]
+
+
 class CheckApiBaseResponse(BaseModel):
     success: bool = True
     error: str | None = None

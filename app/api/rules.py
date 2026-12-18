@@ -70,6 +70,7 @@ from app.schemas.rules import (
     RuleListResponse,
     RulePublishRequest,
     RulePublishResponse,
+    RulesHealthResponse,
     RuleTermDescriptor,
     RuleTermLocalNameGroup,
     RuleTermPairDescriptor,
@@ -522,7 +523,7 @@ def _assemble_rule(payload: RuleAssembleRequest) -> tuple[dict, dict, list[str]]
     return rule, completeness, errors
 
 
-@public_router.get("/health")
+@public_router.get("/health", response_model=RulesHealthResponse)
 def rules_health():
     test_rule_element = (
         RuleElementBuilder("health_check_rule_element")
@@ -627,10 +628,11 @@ def decompile_rule(payload: RuleDecompileRequest):
 @router.post("/publish", response_model=RulePublishResponse)
 def publish_rule(payload: RulePublishRequest):
     graph_uri = _resolve_rule_graph_uri(payload.rule.id)
+    warnings: list[str] = []
 
     try:
         rule = _build_rule(payload.rule)
-        _lint_rule_payload(payload.rule)
+        warnings = _lint_rule_payload(payload.rule)
         builder = SHACLBuilder()
         builder.add_rule_set(rule)
         ttl = builder.get_graph().serialize(format="turtle")
@@ -646,6 +648,7 @@ def publish_rule(payload: RulePublishRequest):
             entry=rule.entry,
             element_count=count,
             label=label,
+            warnings=warnings,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -663,6 +666,7 @@ def publish_rule(payload: RulePublishRequest):
             entry=payload.rule.entry,
             element_count=count,
             label=_rule_label(payload.rule),
+            warnings=warnings,
             **error_bits,
         )
 

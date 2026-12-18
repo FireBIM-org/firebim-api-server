@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -111,6 +112,15 @@ profile_repo = LexiconProfileRepository()
 # parameter, which keeps their current contract: invalid JSON returns 400 and
 # the OpenAPI schema has no requestBody. Switching to a typed parameter is a
 # client-visible change.
+def _documented_json_body(model_type: type[BaseModel]) -> dict[str, Any]:
+    """`openapi_extra` for a route that reads its body with _parse_request_model: documents `model_type` as the
+    JSON request body, which FastAPI can't see on its own. Nested models refer to components/schemas, which
+    tests/test_openapi_spec.py checks exist."""
+    schema = model_type.model_json_schema(ref_template="#/components/schemas/{model}")
+    schema.pop("$defs", None)
+    return {"requestBody": {"required": True, "content": {"application/json": {"schema": schema}}}}
+
+
 async def _parse_request_model[ModelT: BaseModel](request: Request, model_type: type[ModelT]) -> ModelT:
     raw_body = await request.body()
     try:
@@ -788,7 +798,12 @@ def summarize_execution_profile(payload: LexiconProfileDeriveRequest) -> Lexicon
         ) from exc
 
 
-@router.post("/profiles", response_model=LexiconProfileResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/profiles",
+    response_model=LexiconProfileResponse,
+    status_code=status.HTTP_201_CREATED,
+    openapi_extra=_documented_json_body(LexiconProfileCreateRequest),
+)
 async def create_profile(
     request: Request,
     current_user: User = Depends(lexicon_user),
@@ -899,7 +914,11 @@ def get_profile(profile_id: str, current_user: User = Depends(lexicon_user)) -> 
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
-@router.put("/profiles/{profile_id}", response_model=LexiconProfileResponse)
+@router.put(
+    "/profiles/{profile_id}",
+    response_model=LexiconProfileResponse,
+    openapi_extra=_documented_json_body(LexiconProfileUpdateRequest),
+)
 async def update_profile(
     profile_id: str,
     request: Request,

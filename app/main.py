@@ -31,7 +31,8 @@ from app.core.cors import RegisteredOriginsCORSMiddleware
 from app.core.errors import install_error_handlers
 from app.core.log_config import configure_logging
 from app.core.metrics import register_usage_gauges
-from app.core.rate_limit import RateLimitMiddleware
+from app.core.openapi_errors import add_error_responses
+from app.core.rate_limit import EXEMPT_PATHS, RateLimitMiddleware
 from app.core.request_id import RequestIdMiddleware
 from app.core.s3 import BUCKET_NAME, s3_client
 from app.core.security_headers import SecurityHeadersMiddleware
@@ -127,6 +128,16 @@ app.include_router(admin_organizations_router)
 app.include_router(developer_router)
 app.include_router(demo_router)
 app.include_router(authorized_apps_router)
+
+
+def _openapi_with_error_responses() -> dict:
+    """FastAPI's schema plus the error responses produced outside the route handlers (app/core/openapi_errors.py)."""
+    if app.openapi_schema is None:
+        app.openapi_schema = add_error_responses(FastAPI.openapi(app), rate_limit_exempt_paths=EXEMPT_PATHS)
+    return app.openapi_schema
+
+
+app.openapi = _openapi_with_error_responses
 
 origins = settings.all_cors_origins
 
