@@ -1,5 +1,5 @@
-# Hosting, build and operations files. Changes need review from the operations owner.
-# Feature code (app/, tests/, alembic/, dependencies) has no required owner.
+# Hosting, build, security and tooling files. Changes need review from the operations owner.
+# Other feature code (app/, tests/, alembic/) and dependencies have no required owner.
 
 # Ownership rules
 /.github/CODEOWNERS          @KaareH
@@ -17,3 +17,17 @@
 
 # Health endpoint used by liveness/readiness probes
 /app/api/health.py           @KaareH
+
+# Authentication, tokens, DPoP and scopes
+/app/auth/                   @KaareH
+
+# Settings, CORS, security headers, rate and body limits, URL guard, telemetry
+/app/core/                   @KaareH
+
+# OpenAPI spec generation (the webapp's API client is generated from its output)
+/scripts/generate_openai.py  @KaareH
+
+# Database migration and local stack configuration, build targets
+/alembic.ini                 @KaareH
+/docker-compose.yml          @KaareH
+/Makefile                    @KaareH
