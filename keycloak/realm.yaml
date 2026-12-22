@@ -231,6 +231,33 @@ clients:
     defaultClientScopes: [basic, acr, web-origins, profile, email, roles, groups, api.firebim.org, "models:read", "models:write", "rules:read", "rules:write", "checks:run", "ontologies:read", "ontologies:write", "demo:approved"]
     optionalClientScopes: ["firebim:admin", organization]
 
+  # The sign-in button of the API's interactive documentation (Swagger UI at /docs), created when FIREBIM_API_URL is
+  # set; the API shows the button when its API_DOCS_CLIENT_ID names this client. Swagger UI cannot make DPoP proofs,
+  # so its tokens are plain bearer tokens. It is therefore not first-party: no admin scope, no groups, no cached
+  # logins (offline_access), and not in the API's OFFICIAL_CLIENT_IDS, so the developer endpoints refuse its tokens.
+  # Swagger UI does not refresh tokens, so it gets none, and its access tokens last 15 minutes instead of 5.
+  - when: FIREBIM_API_URL
+    clientId: firebim-api-docs
+    name: FireBIM API documentation
+    description: Sign-in of the interactive API documentation at /docs (public client, plain bearer tokens)
+    publicClient: true
+    standardFlowEnabled: true
+    implicitFlowEnabled: false
+    directAccessGrantsEnabled: false
+    serviceAccountsEnabled: false
+    consentRequired: false
+    baseUrl: "${FIREBIM_API_URL}/docs"
+    redirectUris: ["${FIREBIM_API_URL}/docs/oauth2-redirect"]
+    webOrigins: ["${FIREBIM_API_URL}"]
+    attributes:
+      pkce.code.challenge.method: S256
+      access.token.lifespan: "900"
+      use.refresh.tokens: "false"
+      firebim.verified: "true"
+      firebim.kind: docs
+    defaultClientScopes: [basic, acr, web-origins, profile, email, api.firebim.org, "models:read", "models:write", "rules:read", "rules:write", "checks:run", "ontologies:read", "ontologies:write"]
+    optionalClientScopes: []
+
   - clientId: firebim-api-admin
     name: FireBIM API (Admin REST API access)
     description: Used only by the API server to manage third-party clients, organization members and users
@@ -268,6 +295,13 @@ admin_permissions:
     - name: api-not-manage-official-clients
       resourceType: Clients
       clients: [firebim-web, firebim-api-admin, account, account-console, admin-cli, broker, realm-management, security-admin-console, admin-permissions]
+      scopes: [manage]
+      policies: [not-firebim-api-admin]
+    # So does the sign-in of the API documentation, when it exists.
+    - name: api-not-manage-docs-client
+      when: FIREBIM_API_URL
+      resourceType: Clients
+      clients: [firebim-api-docs]
       scopes: [manage]
       policies: [not-firebim-api-admin]
     - {name: api-manage-users, resourceType: Users, scopes: [view, manage], policies: [firebim-api-admin]}

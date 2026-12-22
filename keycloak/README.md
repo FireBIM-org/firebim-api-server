@@ -66,6 +66,7 @@ admin permissions and the client policies. A user's password is set only when pr
 | `KC_ADMIN_USER`, `KC_ADMIN_PASSWORD` | one pair | An administrator of the master realm |
 | `KC_ADMIN_CLIENT_ID`, `KC_ADMIN_CLIENT_SECRET` | one pair | Or a master-realm admin service account |
 | `FIREBIM_WEB_URL` | yes | Origin of the official web app; its redirect URI is `<origin>/auth/callback` |
+| `FIREBIM_API_URL` | no | Origin of the API. When set, the client `firebim-api-docs` is created for the sign-in button of `<origin>/docs` ("Sign-in on the API documentation" below) |
 | `AUTH_SERVER_ADMIN_CLIENT_SECRET` | yes | Secret of `firebim-api-admin`; the API needs the same value |
 | `SMTP_HOST`, `SMTP_FROM` | yes | Mail for verification and password reset |
 | `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_AUTH`, `SMTP_STARTTLS`, `SMTP_SSL`, `SMTP_FROM_DISPLAY_NAME` | no | Defaults: `587`, empty, empty, `true`, `true`, `false`, `FireBIM` |
@@ -234,6 +235,27 @@ still fails for an enabled SAML provider linked to an organization, as a second 
 
 Switch the type on again only when a restriction of SAML providers to their organization's verified domains exists,
 provisioning applies it and `--check` checks it, and it passes the takeover cases above with a SAML provider.
+
+## Sign-in on the API documentation
+
+The API's interactive documentation (Swagger UI at `<API>/docs`) has a sign-in button, so people can try the API with
+their own account. It is the public client `firebim-api-docs`, which provisioning creates when `FIREBIM_API_URL` is
+set. The API shows the button when `API_DOCS_CLIENT_ID=firebim-api-docs`; set both, or neither.
+
+- **Flow:** authorization code with PKCE, redirect only to `<API>/docs/oauth2-redirect`, no consent screen.
+- **Plain bearer tokens:** Swagger UI cannot make DPoP proofs. The tokens can therefore be copied into curl or a
+  script, like a third-party app's.
+- **Not first-party:** the open-tier scopes only. No `firebim:admin`, no `groups`, no `offline_access`, and it is
+  not in the API's `OFFICIAL_CLIENT_IDS`, so the developer and authorized-apps endpoints answer `FIRST_PARTY_ONLY`.
+  The API needs no app registration for it and sets no user cap.
+- **Tokens last 15 minutes** (`access.token.lifespan`), and the client gets no refresh tokens, because Swagger UI
+  does not use them. After that, requests answer 401: log out in the Authorize dialog and authorize again. While the
+  Keycloak session lasts, that is one click.
+- **The API's admin client cannot change it**, like the official clients (permission `api-not-manage-docs-client`).
+  Removing `FIREBIM_API_URL` later leaves the client in place but drops that permission: delete the client in the
+  admin console as well.
+- **Company users** signing in after their 24 hours have passed get 401 `REAUTH_REQUIRED` from the API, because Swagger
+  UI does not ask the company's provider for a fresh sign-in. Signing in to the web app first renews it.
 
 ## Themes
 

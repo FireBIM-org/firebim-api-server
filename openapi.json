@@ -25122,7 +25122,7 @@
     "securitySchemes": {
       "HTTPBearer": {
         "type": "http",
-        "description": "An access token from the FireBIM authorization server. Tokens bound with DPoP are sent as `Authorization: DPoP <token>` with a `DPoP` proof header instead.",
+        "description": "An access token from the FireBIM authorization server, such as a service account's. Tokens bound with DPoP, such as the FireBIM web app's, are sent as `Authorization: DPoP <token>` with a `DPoP` proof header instead; the Authorize dialog of /docs cannot make those proofs.",
         "scheme": "bearer"
       }
     },

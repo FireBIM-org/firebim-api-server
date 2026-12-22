@@ -25,6 +25,8 @@ services:
       - OIDC_ISSUER_URL=${OIDC_ISSUER_URL-http://localhost:8180/realms/firebim}
       - OIDC_INTERNAL_URL=${OIDC_INTERNAL_URL-http://keycloak:8080/realms/firebim}
       - API_PUBLIC_URL=${API_PUBLIC_URL-http://localhost:8000}
+      # The sign-in button on http://localhost:8000/docs (keycloak-provision creates the client).
+      - API_DOCS_CLIENT_ID=${API_DOCS_CLIENT_ID-firebim-api-docs}
       - AUTH_SERVER_ADMIN_URL=http://keycloak:8080/admin/realms/firebim
       - AUTH_SERVER_TOKEN_URL=http://keycloak:8080/realms/firebim/protocol/openid-connect/token
       - AUTH_SERVER_ADMIN_CLIENT_SECRET=${AUTH_SERVER_ADMIN_CLIENT_SECRET:-local-dev-admin-client-secret}
@@ -184,6 +186,7 @@ services:
       KC_ADMIN_USER: admin
       KC_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD:-admin}
       FIREBIM_WEB_URL: ${FIREBIM_WEB_URL:-http://localhost:3000}
+      FIREBIM_API_URL: ${FIREBIM_API_URL:-http://localhost:8000}
       AUTH_SERVER_ADMIN_CLIENT_SECRET: ${AUTH_SERVER_ADMIN_CLIENT_SECRET:-local-dev-admin-client-secret}
       REALM_DISPLAY_NAME: FireBIM (local)
       SMTP_HOST: mailpit

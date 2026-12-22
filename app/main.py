@@ -1,5 +1,6 @@
 import logging
 from contextlib import asynccontextmanager
+from typing import Any
 
 from botocore.exceptions import ClientError
 from fastapi import FastAPI
@@ -100,7 +101,35 @@ def api_docs_urls(enabled: bool) -> dict[str, str | None]:
     return {"docs_url": "/docs", "redoc_url": "/redoc", "openapi_url": "/openapi.json"}
 
 
-app = FastAPI(title="FireBIM API", lifespan=lifespan, **api_docs_urls(settings.ENABLE_API_DOCS))
+DOCS_SIGN_IN_INTRO = (
+    "**Try the API on this page:** press **Authorize**, then **Authorize** under *FireBIMSignIn*, and sign in with "
+    "your FireBIM account. *Try it out* then sends requests as you, on your own data.\n\n"
+    "To call the API from your own code, register an app or a service account on the developer page of the FireBIM "
+    "web app."
+)
+
+
+def docs_sign_in_settings(client_id: str) -> dict[str, Any]:
+    """The /docs sign-in (app/auth/jwt.py, docs_sign_in_scheme): Swagger UI's OAuth settings and the page's intro.
+    Nothing without a client id."""
+    if not client_id:
+        return {}
+    return {
+        "description": DOCS_SIGN_IN_INTRO,
+        "swagger_ui_init_oauth": {
+            "clientId": client_id,
+            "usePkceWithAuthorizationCodeGrant": True,
+            "appName": "FireBIM API",
+        },
+    }
+
+
+app = FastAPI(
+    title="FireBIM API",
+    lifespan=lifespan,
+    **api_docs_urls(settings.ENABLE_API_DOCS),
+    **docs_sign_in_settings(settings.API_DOCS_CLIENT_ID),
+)
 install_error_handlers(app)
 
 # No-op unless OTEL_EXPORTER_OTLP_ENDPOINT is set. Must run before the app serves (the middleware stack is built then).
