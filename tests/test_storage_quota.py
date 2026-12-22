@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from botocore.exceptions import ClientError
 from sqlalchemy import create_engine
-from sqlmodel import Session, select
+from sqlmodel import Session, SQLModel, select
 
 from app.core.config import settings
 from app.models.models import IfcModel, User
@@ -158,7 +158,7 @@ def test_concurrent_reservations_never_exceed_the_limit(limits, tmp_path):
         f"sqlite:///{tmp_path / 'accounting.db'}", connect_args={"check_same_thread": False, "timeout": 30}
     )
     quota.set_accounting_engine(engine)
-    quota.ensure_accounting_tables(engine)
+    SQLModel.metadata.create_all(engine, tables=list(quota.ACCOUNTING_TABLES))
     granted: list[int] = []
     refused: list[int] = []
     barrier = threading.Barrier(20)

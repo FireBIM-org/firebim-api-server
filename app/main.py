@@ -42,7 +42,7 @@ from app.core.telemetry import (
     instrument_fastapi_app,
     service_name_for,
 )
-from app.models.database import init_db
+from app.models.database import require_current_schema
 from app.storage.demo_content_bootstrap import bootstrap_default_demo_content
 from app.storage.ontology_bootstrap import bootstrap_default_ontologies
 from app.storage.ontology_repository import OntologyRepository
@@ -54,9 +54,7 @@ configure_logging(service_name_for(API_SERVICE_NAME))
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    init_db()
-    logger.info("Database tables created successfully")
-    # run_migrations()
+    require_current_schema()
 
     try:
         s3_client.head_bucket(Bucket=BUCKET_NAME)

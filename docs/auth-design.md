@@ -475,7 +475,7 @@ Worked examples for each flow are in the `firebim-examples` repository, written 
 - **What is published:** only the realm's own paths and Keycloak's static resources. The admin console, the admin API and the master realm are not reachable from the internet.
 - **Realm provisioning:** `keycloak/provision.py` runs from the API image after each deployment of the API, and its check mode runs regularly and raises an alert when it fails.
 - **Headers on the auth hostname:** nothing in front of Keycloak may replace its `X-Frame-Options` header, or the account console hangs.
-- **Database migrations:** the API only creates missing tables at startup, which does not add the subject column to an existing table. The migrations run before the new version starts.
+- **Database migrations:** a migration adds the subject column. Deployments run the migrations before the new version starts.
 - **Mail:** Keycloak sends the verification and "Forgot password" mails, so the mail settings have to be in place before cutover. The migration depends on them.
 - **Monitoring:** the API's health check is named `auth_server`, where it was `authentik`.
 
