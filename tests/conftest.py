@@ -42,7 +42,19 @@ from app.models.models import User
 
 @pytest.fixture(scope="session")
 def engine():
-    """Get SQLAlchemy engine with sqlite memory database."""
+    """The test database: PostgreSQL when TEST_POSTGRES_URL is set (as in CI), else an in-memory sqlite database.
+
+    The PostgreSQL database must be one the tests may empty: every test creates and drops all tables in it.
+    """
+    url = os.environ.get("TEST_POSTGRES_URL")
+    if url:
+        engine = create_engine(url)
+        # Tables left by an interrupted run would make the first create_all a no-op on an outdated schema.
+        SQLModel.metadata.drop_all(engine)
+        yield engine
+        engine.dispose()
+        return
+
     # check_same_thread=False is needed for sqlite in multi-threaded environments like FastAPI tests
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
 
@@ -52,7 +64,7 @@ def engine():
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
 
-    return engine
+    yield engine
 
 
 @pytest.fixture(name="session")

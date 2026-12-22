@@ -156,7 +156,13 @@ docker run --rm -v ${PWD}:/app -w /app -e UV_PROJECT_ENVIRONMENT=/tmp/venv \
 
 `UV_PROJECT_ENVIRONMENT` keeps the container's virtualenv out of your local `.venv`, and `--frozen` stops `uv` from rewriting `uv.lock`.
 The tests need no running services: they use an in-memory SQLite database and mock S3, Celery and the authorization
-server.
+server. CI runs them on PostgreSQL instead, as production does. To do the same locally, point `TEST_POSTGRES_URL` at a
+database the tests may empty (every test creates and drops all tables in it):
+
+```bash
+docker run -d --rm --name pytest-pg -e POSTGRES_PASSWORD=test -p 55432:5432 postgres:15-alpine
+TEST_POSTGRES_URL=postgresql://postgres:test@localhost:55432/postgres uv run pytest
+```
 
 ## Syncing ontologies from a public registry
 

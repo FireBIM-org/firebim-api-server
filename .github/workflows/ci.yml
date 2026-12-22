@@ -66,11 +66,8 @@ jobs:
       - name: Run tests
         run: uv run pytest --cov=app --cov-report=xml --junitxml=test-results.xml
         env:
-          POSTGRES_HOST: localhost
-          POSTGRES_PORT: "5432"
-          POSTGRES_USER: test
-          POSTGRES_PASSWORD: test
-          POSTGRES_DB: test
+          # The tests' database (tests/conftest.py), and the multi-process tests that need PostgreSQL.
+          TEST_POSTGRES_URL: postgresql://test:test@localhost:5432/test
       - uses: actions/upload-artifact@v7
         if: always()
         with:
