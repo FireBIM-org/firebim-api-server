@@ -1,4 +1,4 @@
-.PHONY: help install dev test lint format openapi dev-up up-build docker-down docker-build logs migrate
+.PHONY: help install dev test lint architecture format openapi dev-up up-build docker-down docker-build logs migrate
 
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -14,6 +14,12 @@ test: ## Run tests with coverage
 
 lint: ## Check code with ruff
 	uv run ruff check .
+
+architecture: ## Run the architecture checks from docs/architecture.md
+	-uv run --only-group architecture tach check
+	-uv run ruff check --config .ruff/domain.toml .
+	-uv run ruff check --config .ruff/design.toml app/
+	-uv run --group architecture pyright -p .pyright/domain.json
 
 format: ## Format and auto-fix code with ruff
 	uv run ruff format .

@@ -74,6 +74,14 @@ docker run --rm -v ${PWD}:/app -w /app -e UV_PROJECT_ENVIRONMENT=/tmp/venv \
   sh -lc "uv sync --frozen && uv run ruff format --check . && uv run ruff check . && uv run pytest -q"
 ```
 
+## Architecture
+- Layers and bounded contexts are described in `docs/architecture.md` and checked by `make architecture`.
+- Domain packages (`app/rules`, `app/checks`, `app/lexicon`, `app/ontologies`, `app/rulebuilder`,
+  `app/graphs_and_checks`) must not import `app.api`, `app.schemas`, `app.storage`, `app.workers`, or framework,
+  persistence and transport libraries. They declare a `Protocol` port instead, and infrastructure implements it.
+- Repositories in `app/storage` return domain types, not `app.schemas` DTOs.
+- Fix violations in code; do not add `depends_on` entries or `# noqa` to silence them.
+
 ## Key patterns
 - JWT access tokens from Keycloak; routes check a resolved principal and its scopes (`app/auth/`)
 - OpenTelemetry tracing across backend and worker
