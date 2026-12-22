@@ -114,15 +114,8 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+      # A single head is checked by tests/test_alembic_heads.py.
       - run: uv sync
-      - name: Single head
-        run: |
-          heads=$(uv run alembic heads)
-          echo "$heads"
-          if [ "$(grep -c '(head)' <<< "$heads")" -ne 1 ]; then
-            echo "::error::Alembic has more than one head. Re-parent the new revision or add a merge revision."
-            exit 1
-          fi
       - name: Upgrade a deployed database
         run: |
           docker exec -i "${{ job.services.postgres.id }}" psql -U test -d test -v ON_ERROR_STOP=1 -q \

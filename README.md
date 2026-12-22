@@ -529,10 +529,11 @@ is chained on `1e9e75ea63ae`; another branch adding revisions on the same parent
 a merge revision) so there is a single head. Deployed databases have no `alembic_version` table, so stamp a baseline
 before ever running `alembic upgrade` there.
 
-The CI job Migrations checks this on Postgres: a single head; that `tests/fixtures/alembic_baseline_d9553d63ba7d.sql`
-(the schema at the baseline), stamped and upgraded to head, matches the models (`alembic check`); that downgrading to
-the baseline and upgrading again works; and that the upgrade is a no-op on a database made by `create_all`. A model
-change therefore needs a guarded revision (`uv run alembic revision --autogenerate`, then guard each step).
+`tests/test_alembic_heads.py` checks there is a single head. The CI job Migrations checks on Postgres that
+`tests/fixtures/alembic_baseline_d9553d63ba7d.sql` (the schema at the baseline), stamped and upgraded to head, matches
+the models (`alembic check`); that downgrading to the baseline and upgrading again works; and that the upgrade is a
+no-op on a database made by `create_all`. A model change therefore needs a guarded revision
+(`uv run alembic revision --autogenerate`, then guard each step).
 
 ### Admin API
 
