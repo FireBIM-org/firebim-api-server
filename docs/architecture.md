@@ -63,24 +63,13 @@ the reason in the PR description.
 
 ## Checks
 
-| Job | Tool and config | Enforces |
-|---|---|---|
-| Import boundaries | tach, `tach.toml` | The layers and the context map above, and no cycles between packages |
-| Domain purity | ruff, `.ruff/domain.toml` | No framework, persistence or transport libraries in domain packages |
-| Design rules | ruff, `.ruff/design.toml` | Complexity, argument counts, private member access, imports hidden inside functions, commented-out code |
-| Domain types | pyright (standard mode), `.pyright/domain.json` | Type correctness in the domain packages |
+| Check | Where it runs | Tool and config | Enforces |
+|---|---|---|---|
+| Import boundaries | Architecture workflow | tach, `tach.toml` | The layers and the context map above, and no cycles between packages |
+| Domain types | Architecture workflow | pyright (standard mode), `.pyright/domain.json` | Type correctness in the domain packages |
+| Relative imports | Lint job | ruff (`TID252`), `pyproject.toml` | Imports across packages are absolute, so tach and readers see where they come from |
 
-Run them all locally with `make architecture`, or one at a time:
-
-```bash
-uv run --only-group architecture tach check
-uv run ruff check --config .ruff/domain.toml .
-uv run ruff check --config .ruff/design.toml app/
-uv run --group architecture pyright -p .pyright/domain.json
-```
-
-These configs are kept apart from `pyproject.toml` so that the main Lint job is not affected while existing violations
-are being fixed. Once a check passes and is a required status check, its rules can move into `pyproject.toml`.
+Run the Architecture workflow's checks locally with `make architecture`, and the Ruff rules with `make lint`.
 
 When a check fails, fix the code rather than the config. Adding a `depends_on` entry or a `# noqa` to make a
 violation go away needs the same justification as any other design change.

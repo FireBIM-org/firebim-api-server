@@ -15,10 +15,8 @@ test: ## Run tests with coverage
 lint: ## Check code with ruff
 	uv run ruff check .
 
-architecture: ## Run the architecture checks from docs/architecture.md
+architecture: ## Run the architecture checks from docs/architecture.md (ruff's run in lint)
 	-uv run --only-group architecture tach check
-	-uv run ruff check --config .ruff/domain.toml .
-	-uv run ruff check --config .ruff/design.toml app/
 	-uv run --group architecture pyright -p .pyright/domain.json
 
 format: ## Format and auto-fix code with ruff

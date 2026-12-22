@@ -43,6 +43,11 @@
 # OpenAPI spec generation (the webapp's API client is generated from its output)
 /scripts/generate_openapi.py  @KaareH
 
+# Architecture rules: changing these changes what the architecture checks allow
+/tach.toml                   @KaareH
+/.pyright/                   @KaareH
+/docs/architecture.md        @KaareH
+
 # Database migration and local stack configuration, build targets
 /alembic.ini                 @KaareH
 /docker-compose.yml          @KaareH

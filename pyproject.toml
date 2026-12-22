@@ -63,7 +63,10 @@ target-version = "py312"
 exclude = ["alembic"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM"]
+select = [
+    "E", "F", "I", "UP", "B", "SIM",
+    "TID252",  # relative imports across packages hide which package a dependency comes from
+]
 ignore = ["B008"]  # Allow function calls in FastAPI default arguments
 
 
