@@ -122,6 +122,37 @@ A `postgres_data` volume from the Authentik era has no `keycloak` database or us
 `docker compose exec -T postgres bash < docker/initdb/01-create-keycloak-db.sh`, or recreate the volume. The old
 `authentik` database is no longer used.
 
+### Database migrations
+
+Only the Alembic migrations in `alembic/versions/` make the database schema. The API does not create tables, and it
+refuses to start on a database that lacks migrations it needs ("The database is at revision ... but this code needs
+..."). Docker Compose runs them in the `migrate` service before the API and the worker start. When you run the API
+outside Compose, run them yourself:
+
+```bash
+make migrate   # uv run alembic upgrade head
+```
+
+To change the schema, change the models in `app/models/models.py`, then generate a revision and read it before
+committing (autogenerate misses some changes, such as renames, which it writes as a drop and an add):
+
+```bash
+uv run alembic revision --autogenerate -m "Add the thing"
+```
+
+CI's Migrations job fails when the models and the schema the migrations make differ, and when a downgrade fails.
+`tests/test_alembic_heads.py` fails when two revisions share a parent: point the newer one's `down_revision` at the
+other.
+
+Deployments run `alembic upgrade head` as a Job before each rollout (firebim-deploy). Pods of the previous release keep
+serving against the new schema until the rollout finishes, so a revision must keep the previous release working: add
+columns nullable or with a server default, and drop or rename them only in a later release that no longer uses them.
+
+The migrations start at the baseline `5b7e1c9d2a34`, the whole schema as staging and production had it. A local
+database made before then by the API's former `create_all` either has no `alembic_version` table or one at a revision
+that no longer exists. If its schema is current, stamp it with `uv run alembic stamp --purge 5b7e1c9d2a34` and upgrade;
+otherwise recreate it (`docker compose down -v` removes all local data).
+
 ### Updating `openapi.json`
 
 Do not edit `openapi.json` manually.
@@ -391,10 +422,9 @@ none. Accounts with an unverified address and administrators' accounts are repor
 
 ### Moving users from Authentik
 
-Run the Alembic migrations first (`uv run alembic upgrade head`): `7c1e4f2a9b10` adds `users.subject`, which
-`create_all` at startup does not add to an existing `users` table. A deployed database without an `alembic_version` table needs
-`uv run alembic stamp d9553d63ba7d` before `uv run alembic upgrade head`. Then, with an Authentik export (a JSON list
-of `{username, email, is_active, is_admin, name, authentik_sub, password}`, each optional field a string or null):
+The database must be up to date with the migrations, which add `users.subject` (see
+[Database migrations](#database-migrations); deployments run them before each rollout). Then, with an Authentik export
+(a JSON list of `{username, email, is_active, is_admin, name, authentik_sub, password}`, each optional field a string or null):
 
 - `name`: Authentik's full name.
 - `authentik_sub`: the subject Authentik put in tokens.
@@ -461,11 +491,10 @@ What a moved user sees (tested on 26.8.3):
 - **Reused accounts** keep their state. One reused through the resolutions file with an unverified address is first
   asked to verify it, which is a second mail, before "Update password".
 
-In a cluster, run both steps as Kubernetes Jobs from the API image, which carries the script, with the API's
-environment, that client's credentials and the export mounted (for example at `/export`):
+In a cluster, run the script as a Kubernetes Job from the API image, which carries it, with the API's environment,
+that client's credentials and the export mounted (for example at `/export`):
 
 ```bash
-alembic upgrade head
 python scripts/migrate_authentik_users.py /export/export.json --dry-run
 ```
 
@@ -523,11 +552,6 @@ Writes made while the bucket is being listed are carried over (counted once, or 
 and a reservation released after a reconcile is not subtracted again. Uploads already in flight when a reconcile
 starts that finish after the listing passed their key are missing until the next reconcile, so the cap can be
 exceeded by at most the bytes in flight at that moment.
-
-The storage tables are created by `create_all` at startup. The Alembic revision `d9553d63ba7d` that also creates them
-is chained on `1e9e75ea63ae`; another branch adding revisions on the same parent must be re-parented (or merged with
-a merge revision) so there is a single head. Deployed databases have no `alembic_version` table, so stamp a baseline
-before ever running `alembic upgrade` there.
 
 ### Admin API
 

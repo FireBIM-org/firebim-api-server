@@ -46,7 +46,6 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
-from sqlmodel import SQLModel
 
 from app.core import metrics
 from app.core.config import settings
@@ -143,28 +142,16 @@ def user_id_from_scoped_key(key: str) -> str | None:
 # --- engine ----------------------------------------------------------------------------------------------------------
 
 _engine_override: Engine | None = None
-_tables_ready: set[int] = set()
 
 
 def set_accounting_engine(engine: Engine | None) -> None:
     """Use ``engine`` for accounting instead of the application engine (tests, tools); None restores the default."""
     global _engine_override
     _engine_override = engine
-    _tables_ready.clear()
 
 
 def accounting_engine() -> Engine:
     return _engine_override if _engine_override is not None else database.engine
-
-
-def ensure_accounting_tables(engine: Engine | None = None) -> None:
-    """Create the accounting tables if missing (the API's create_all normally has; workers and the CLI may start
-    first). Runs once per engine and process."""
-    engine = engine or accounting_engine()
-    if id(engine) in _tables_ready:
-        return
-    SQLModel.metadata.create_all(engine, tables=list(ACCOUNTING_TABLES))
-    _tables_ready.add(id(engine))
 
 
 # --- counters --------------------------------------------------------------------------------------------------------
@@ -216,7 +203,6 @@ def _apply(
     ``only_if_reconciled_at`` nothing changes, and None is returned, when a reconcile has run since that value was
     read. Rows are always touched in the same order (global, user, prefix), so concurrent writers cannot deadlock."""
     engine = accounting_engine()
-    ensure_accounting_tables(engine)
     now = datetime.now(UTC)
     limit = settings.STORAGE_HARD_LIMIT_BYTES
     user_quota = settings.STORAGE_USER_QUOTA_BYTES
@@ -473,7 +459,6 @@ def delete_object_accounted(client, bucket: str, key: str, *, user_id: str | Non
 def get_storage_summary(engine: Engine | None = None) -> StorageSummary:
     """Current usage in the StorageSummary shape (admin API, metrics, reconcile CLI). Raises on database errors."""
     engine = engine or accounting_engine()
-    ensure_accounting_tables(engine)
     with Session(engine) as session:
         row = session.execute(select(GLOBAL_TABLE).where(GLOBAL_TABLE.c.scope == GLOBAL_SCOPE)).first()
         prefixes = session.execute(
@@ -502,7 +487,6 @@ def get_storage_summary(engine: Engine | None = None) -> StorageSummary:
 def get_top_users(limit: int = 10, engine: Engine | None = None) -> list[StorageUserUsage]:
     """Users with the most attributed bytes, largest first."""
     engine = engine or accounting_engine()
-    ensure_accounting_tables(engine)
     with Session(engine) as session:
         rows = session.execute(
             select(USER_TABLE).order_by(USER_TABLE.c.used_bytes.desc(), USER_TABLE.c.user_id).limit(limit)
@@ -512,7 +496,6 @@ def get_top_users(limit: int = 10, engine: Engine | None = None) -> list[Storage
 
 def get_user_usage(user_id: str, engine: Engine | None = None) -> StorageUserUsage:
     engine = engine or accounting_engine()
-    ensure_accounting_tables(engine)
     with Session(engine) as session:
         row = session.execute(select(USER_TABLE).where(USER_TABLE.c.user_id == user_id)).first()
     if row is None:
@@ -538,7 +521,6 @@ __all__ = [
     "accounting_engine",
     "adjust",
     "delete_object_accounted",
-    "ensure_accounting_tables",
     "ensure_counter_row",
     "existing_object_size",
     "get_storage_summary",

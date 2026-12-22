@@ -263,7 +263,6 @@ def reconcile_storage(
     engine = engine or quota.accounting_engine()
     client = s3_client or core_s3.s3_client
     bucket = bucket or core_s3.BUCKET_NAME
-    quota.ensure_accounting_tables(engine)
 
     with _reconcile_lock(engine) as acquired:
         if not acquired:

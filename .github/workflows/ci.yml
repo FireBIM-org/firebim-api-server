@@ -49,7 +49,8 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:15-alpine
+        # The major version staging and production run (CloudNativePG cluster firebim-pg in firebim-deploy).
+        image: postgres:16-alpine
         env:
           POSTGRES_USER: test
           POSTGRES_PASSWORD: test
@@ -78,6 +79,55 @@ jobs:
           path: |
             test-results.xml
             coverage.xml
+
+  # Only the migrations make the schema, and the tests build theirs with create_all, so this checks the two agree:
+  # the migrations build a database from empty that matches the models, and every downgrade works.
+  migrations:
+    name: Migrations
+    needs: [lint]
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: test
+      POSTGRES_PASSWORD: test
+      POSTGRES_DB: test
+      S3_ENDPOINT_URL: http://localhost:9000
+      S3_BUCKET_NAME: test
+      S3_ACCESS_KEY_ID: test
+      S3_SECRET_ACCESS_KEY: test
+      S3_REGION: us-east-1
+      CELERY_BROKER_URL: memory://
+      CELERY_RESULT_BACKEND: cache+memory://
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      # A single head is checked by tests/test_alembic_heads.py.
+      - run: uv sync
+      - name: Upgrade an empty database
+        run: uv run alembic upgrade head
+      - name: Models match the migrations
+        run: |
+          if ! uv run alembic check; then
+            echo "::error::The models differ from the schema the migrations make. Add a revision with \`uv run alembic revision --autogenerate -m ...\`."
+            exit 1
+          fi
+      - name: Downgrade to base and upgrade again
+        run: |
+          uv run alembic downgrade base
+          uv run alembic upgrade head
+          uv run alembic check
 
   build:
     name: Build (${{ matrix.name }})

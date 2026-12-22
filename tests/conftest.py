@@ -96,7 +96,7 @@ def client_fixture(session: Session, test_user: User, engine: Engine):
         patch("app.api.health.engine", engine),
         patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get,
         # Startup must not touch a real database or S3 (seeding uses its own S3 clients).
-        patch("app.main.init_db", return_value=None),
+        patch("app.main.require_current_schema", return_value=None),
         patch("app.main.bootstrap_default_ontologies", return_value=[]),
         patch("app.main.bootstrap_default_demo_content", return_value=[]),
     ):

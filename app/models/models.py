@@ -128,7 +128,7 @@ class IfcQuantity(SQLModel, table=True):
     entity: "IfcEntity" = Relationship(back_populates="quantities")
 
 
-# Storage accounting (app/storage/quota.py). New tables only: they are created by create_all at startup.
+# Storage accounting (app/storage/quota.py).
 
 
 class StorageUsage(SQLModel, table=True):

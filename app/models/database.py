@@ -2,7 +2,9 @@ import logging
 import os
 
 from alembic.config import Config
-from sqlmodel import Session, SQLModel, create_engine
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
+from sqlmodel import Session, create_engine
 
 from alembic import command
 from app.core.config import settings
@@ -33,22 +35,9 @@ def get_db():
         yield session
 
 
-# Function to initialize the database
-def init_db():
-    """Initialize the database by creating all tables"""
-    # Import models here to avoid circular imports
-
-    # Create all tables
-    SQLModel.metadata.create_all(bind=engine)
-
-
-def run_migrations():
-    """Run alembic migrations programmatically"""
-    logger.info("Running database migrations")
-
-    # Calculate the path to alembic.ini relative to this file
+def _alembic_config() -> Config:
+    # database.py is in app/models/, so we go up two levels to reach firebim-api-server/ (/app in the image)
     current_dir = os.path.dirname(os.path.abspath(__file__))
-    # database.py is in app/models/, so we go up two levels to reach firebim-api-server/
     root_dir = os.path.abspath(os.path.join(current_dir, "..", ".."))
     ini_path = os.path.join(root_dir, "alembic.ini")
 
@@ -59,6 +48,32 @@ def run_migrations():
         if not os.path.exists(ini_path):
             raise FileNotFoundError("Could not find alembic.ini")
 
-    alembic_cfg = Config(ini_path)
-    command.upgrade(alembic_cfg, "head")
+    return Config(ini_path)
+
+
+def require_current_schema() -> None:
+    """Refuse to start on a database that lacks migrations this code needs.
+
+    Only the migrations make the schema (`alembic upgrade head`; deployments run it as a Job before the API rolls
+    out), so a database behind this code's head means they did not run. A database ahead of it, at a revision this
+    code does not know, was migrated by a newer release: the migrations keep the previous release working, so a
+    rollback or an old pod restarting during a rollout still starts."""
+    script = ScriptDirectory.from_config(_alembic_config())
+    head = script.get_current_head()
+    with engine.connect() as connection:
+        current = MigrationContext.configure(connection).get_current_revision()
+    if current == head:
+        return
+    if current is not None and current not in {revision.revision for revision in script.walk_revisions()}:
+        logger.warning("Database is at revision %s, newer than this code's head %s", current, head)
+        return
+    raise RuntimeError(
+        f"The database is at revision {current or 'none'} but this code needs {head}: run `alembic upgrade head`"
+    )
+
+
+def run_migrations():
+    """Run alembic migrations programmatically"""
+    logger.info("Running database migrations")
+    command.upgrade(_alembic_config(), "head")
     logger.info("Database migrations completed successfully")
