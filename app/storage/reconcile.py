@@ -131,10 +131,7 @@ class _Attribution:
 
 @contextmanager
 def _reconcile_lock(engine: Engine) -> Iterator[bool]:
-    """A session-level pg advisory lock held for the whole run; other databases (sqlite in tests) need none."""
-    if engine.dialect.name != "postgresql":
-        yield True
-        return
+    """A session-level pg advisory lock held for the whole run."""
     with engine.connect() as connection:
         result = connection.execute(text("SELECT pg_try_advisory_lock(:key)"), {"key": RECONCILE_LOCK_KEY})
         acquired = bool(result.scalar())

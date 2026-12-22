@@ -1,19 +1,17 @@
-"""Two API processes share DPoP replay detection. Needs a PostgreSQL database the test may write to, given as
-TEST_POSTGRES_URL (for example the compose database: postgresql://postgres:postgres@localhost:5432/firebim)."""
+"""Two API processes share DPoP replay detection. The processes connect to the test database (TEST_POSTGRES_URL)
+themselves."""
 
 import multiprocessing
 import os
 import time
 import uuid
 
-import pytest
 from sqlalchemy import create_engine, delete
 
 from app.auth.dpop_replay import _proof_key
 from app.models.models import DPoPProof
 
-URL = os.environ.get("TEST_POSTGRES_URL")
-pytestmark = pytest.mark.skipif(not URL, reason="TEST_POSTGRES_URL is not set")
+URL = os.environ.get("TEST_POSTGRES_URL")  # conftest stops the run when it is unset
 RACE_KEY = "test-race-key"
 
 

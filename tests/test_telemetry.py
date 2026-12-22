@@ -575,15 +575,13 @@ def test_log_format_defaults_to_json_in_deployed_environments():
 _ENABLED_SCRIPT = textwrap.dedent(
     """
     import json
+    import os
     from sqlalchemy import create_engine, text
-    from sqlalchemy.pool import StaticPool
-    from sqlmodel import SQLModel
     import app.models.database as database
     import app.models.models  # noqa: F401  (registers the tables)
 
-    # An in-memory database for the probes and the usage gauges (instrumented by init_telemetry).
-    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
-    SQLModel.metadata.create_all(engine)
+    # The test database (its schema made by the parent's conftest) for the probes and the usage gauges.
+    engine = create_engine(os.environ["TEST_POSTGRES_URL"])
     database.engine = engine
     import app.api.health as health
     health.engine = engine

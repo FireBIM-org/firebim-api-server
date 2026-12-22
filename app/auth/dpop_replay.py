@@ -14,7 +14,7 @@ import time
 from datetime import UTC, datetime
 
 from sqlalchemy import delete
-from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Engine
 
 from app.models import database
@@ -30,17 +30,12 @@ def _proof_key(jkt: str, jti: str) -> str:
     return hashlib.sha256(f"{jkt}\n{jti}".encode()).hexdigest()
 
 
-def _insert(engine: Engine):
-    dialect = postgresql if engine.dialect.name == "postgresql" else sqlite
-    return dialect.insert(DPoPProof.__table__)
-
-
 def record_proof(jkt: str, jti: str, expires_at: float, *, engine: Engine | None = None) -> bool:
     """Record a proof; False if it was recorded before (a replay)."""
     engine = engine or database.engine
     _delete_expired(engine)
     statement = (
-        _insert(engine)
+        insert(DPoPProof.__table__)
         .values(key=_proof_key(jkt, jti), expires_at=datetime.fromtimestamp(expires_at, UTC))
         .on_conflict_do_nothing(index_elements=["key"])
     )

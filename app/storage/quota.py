@@ -40,9 +40,8 @@ from datetime import UTC, datetime
 from urllib.parse import unquote
 
 from botocore.exceptions import BotoCoreError, ClientError
-from sqlalchemy import case, insert, select, update
+from sqlalchemy import case, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -180,15 +179,7 @@ def _clamped_add(column, delta: int):
 def ensure_counter_row(session: Session, table, **key) -> None:
     """Insert a zeroed counter row unless it already exists (``INSERT ... ON CONFLICT DO NOTHING``)."""
     values = {"used_bytes": 0, "object_count": 0, **key}
-    dialect = session.get_bind().dialect.name
-    if dialect == "postgresql":
-        session.execute(pg_insert(table).values(**values).on_conflict_do_nothing())
-    elif dialect == "sqlite":
-        session.execute(sqlite_insert(table).values(**values).on_conflict_do_nothing())
-    else:
-        criteria = [table.c[name] == value for name, value in key.items()]
-        if session.execute(select(*table.primary_key.columns).where(*criteria)).first() is None:
-            session.execute(insert(table).values(**values))
+    session.execute(pg_insert(table).values(**values).on_conflict_do_nothing())
 
 
 def _normalize_user_id(user_id: str | None) -> str | None:
@@ -482,8 +473,6 @@ def get_storage_summary(engine: Engine | None = None) -> StorageSummary:
     used = int(row.used_bytes) if row else 0
     objects = int(row.object_count) if row else 0
     last_reconciled_at = row.last_reconciled_at if row else None
-    if last_reconciled_at is not None and last_reconciled_at.tzinfo is None:
-        last_reconciled_at = last_reconciled_at.replace(tzinfo=UTC)  # sqlite drops the zone
     limit = settings.STORAGE_HARD_LIMIT_BYTES
     return StorageSummary(
         used_bytes=used,

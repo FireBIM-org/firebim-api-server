@@ -22,11 +22,13 @@ os.environ["STORAGE_RECONCILE_ON_STARTUP"] = "false"
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from botocore.endpoint import Endpoint
+from botocore.exceptions import ClientError
 from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
-from sqlalchemy import event
+from sqlalchemy import text
 from sqlalchemy.engine import Engine
-from sqlmodel import Session, SQLModel, StaticPool, create_engine
+from sqlmodel import Session, SQLModel, create_engine
 
 from app.auth.jwt import get_current_active_user, get_current_principal
 from app.auth.principal import Principal, PrincipalKind
@@ -42,29 +44,42 @@ from app.models.models import User
 
 @pytest.fixture(scope="session")
 def engine():
-    """Get SQLAlchemy engine with sqlite memory database."""
-    # check_same_thread=False is needed for sqlite in multi-threaded environments like FastAPI tests
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    """The test database, PostgreSQL as in production: TEST_POSTGRES_URL (`make test` starts one in Docker).
 
-    @event.listens_for(engine, "connect")
-    def set_sqlite_pragma(dbapi_connection, connection_record):
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
+    The tests empty it: the schema is rebuilt once per run and every table is emptied after each test.
+    """
+    url = os.environ.get("TEST_POSTGRES_URL")
+    if not url:
+        pytest.exit(
+            "TEST_POSTGRES_URL is not set. Run `make test`, which starts a throwaway PostgreSQL in Docker, or see "
+            "'Running the tests' in the README.",
+            returncode=4,
+        )
+    engine = create_engine(url)
+    if "test" not in (engine.url.database or ""):
+        pytest.exit(f"Refusing to empty database {engine.url.database!r}: its name must contain 'test'.", returncode=4)
+    # Rebuilt each run, so tables left by an older run or schema never linger.
+    SQLModel.metadata.drop_all(engine)
+    SQLModel.metadata.create_all(engine)
+    yield engine
+    engine.dispose()
 
-    return engine
+
+@pytest.fixture(autouse=True)
+def empty_database(engine: Engine):
+    """Every test starts on empty tables. Deletes rather than truncates: much faster on tables this small."""
+    yield
+    with engine.begin() as connection:
+        # A connection left in a transaction by the test would otherwise block this forever.
+        connection.execute(text("SET LOCAL lock_timeout = '10s'"))
+        for table in reversed(SQLModel.metadata.sorted_tables):
+            connection.execute(table.delete())
 
 
 @pytest.fixture(name="session")
 def session_fixture(engine: Engine):
-    # Create all tables for each test
-    SQLModel.metadata.create_all(engine)
-
     with Session(engine) as session:
         yield session
-
-    # Drop all tables after each test to ensure isolation
-    SQLModel.metadata.drop_all(engine)
 
 
 @pytest.fixture(name="test_user")
@@ -114,15 +129,25 @@ def client_fixture(session: Session, test_user: User, engine: Engine):
 
 
 @pytest.fixture(autouse=True)
+def no_s3_network(monkeypatch):
+    """An S3 client the test did not mock fails at once, as if S3 were down, instead of connecting to the endpoint
+    (5 attempts of up to 5 s each, about 25 s per call where nothing answers). Stubbed clients never get here."""
+
+    def refuse(self, operation_model, request_dict):
+        error = {"Error": {"Code": "NoNetworkInTests", "Message": "the tests make no S3 requests"}}
+        raise ClientError(error, operation_model.name)
+
+    monkeypatch.setattr(Endpoint, "make_request", refuse)
+
+
+@pytest.fixture(autouse=True)
 def storage_accounting(engine: Engine):
-    """Storage accounting (app/storage/quota.py) runs against the in-memory test database, starting from zero."""
+    """Storage accounting (app/storage/quota.py) runs against the test database, starting from zero."""
     from app.storage import quota
 
     quota.set_accounting_engine(engine)
-    SQLModel.metadata.create_all(engine, tables=list(quota.ACCOUNTING_TABLES))
     yield engine
     quota.set_accounting_engine(None)
-    SQLModel.metadata.drop_all(engine, tables=list(quota.ACCOUNTING_TABLES))
 
 
 @pytest.fixture(autouse=True)

@@ -24,6 +24,8 @@ from app.storage.rulebuilder_workspace_repository import RuleBuilderWorkspaceRep
 from app.storage.s3_json_store import UserScopedS3JsonStore
 
 TTL = '@prefix ex: <http://example.org/> .\nex:a ex:b "c" .\n'
+# Nothing listens on port 1, so every connection is refused at once: accounting is unavailable.
+UNREACHABLE_DATABASE = "postgresql://test:test@127.0.0.1:1/test?connect_timeout=2"
 
 
 class FakeS3Client:
@@ -152,13 +154,9 @@ def test_second_reservation_that_does_not_fit_is_refused_until_the_first_is_rele
     assert quota.get_user_usage("u2").bytes == 70
 
 
-def test_concurrent_reservations_never_exceed_the_limit(limits, tmp_path):
+def test_concurrent_reservations_never_exceed_the_limit(limits):
+    # 20 threads on the test database's connection pool (conftest's storage_accounting fixture).
     limits(hard=100)
-    engine = create_engine(
-        f"sqlite:///{tmp_path / 'accounting.db'}", connect_args={"check_same_thread": False, "timeout": 30}
-    )
-    quota.set_accounting_engine(engine)
-    quota.ensure_accounting_tables(engine)
     granted: list[int] = []
     refused: list[int] = []
     barrier = threading.Barrier(20)
@@ -182,7 +180,6 @@ def test_concurrent_reservations_never_exceed_the_limit(limits, tmp_path):
     summary = quota.get_storage_summary()
     assert (summary.used_bytes, summary.object_count) == (100, 10)
     assert sum(user.bytes for user in quota.get_top_users()) == 100
-    engine.dispose()
 
 
 def test_user_quota_is_enforced_per_user_and_rolls_back_the_global_counter(limits, rejections):
@@ -245,9 +242,9 @@ def test_hard_limit_zero_disables_the_cap(limits):
     assert summary.usage_ratio == 0.0
 
 
-def test_accounting_failure_fails_closed(limits, rejections, tmp_path):
+def test_accounting_failure_fails_closed(limits, rejections):
     limits(hard=100)
-    quota.set_accounting_engine(create_engine(f"sqlite:///{tmp_path / 'missing' / 'accounting.db'}"))
+    quota.set_accounting_engine(create_engine(UNREACHABLE_DATABASE))
 
     with pytest.raises(quota.StorageAccountingUnavailable) as exc_info:
         quota.reserve(1, prefix="models")
@@ -258,9 +255,9 @@ def test_accounting_failure_fails_closed(limits, rejections, tmp_path):
     quota.record_delete("models/x/y.ifc", 1)  # deletes never raise
 
 
-def test_accounting_failure_is_tolerated_when_all_limits_are_disabled(limits, tmp_path):
+def test_accounting_failure_is_tolerated_when_all_limits_are_disabled(limits):
     limits(hard=0, user=0)
-    quota.set_accounting_engine(create_engine(f"sqlite:///{tmp_path / 'missing' / 'accounting.db'}"))
+    quota.set_accounting_engine(create_engine(UNREACHABLE_DATABASE))
 
     reservation = quota.reserve(1, prefix="models")
 
@@ -465,8 +462,8 @@ def test_failed_upload_releases_its_reservation(client, mock_s3, limits):
     assert quota.get_storage_summary().used_bytes == 0
 
 
-def test_upload_is_refused_when_accounting_is_unavailable(client, mock_s3, limits, tmp_path):
-    quota.set_accounting_engine(create_engine(f"sqlite:///{tmp_path / 'missing' / 'accounting.db'}"))
+def test_upload_is_refused_when_accounting_is_unavailable(client, mock_s3, limits):
+    quota.set_accounting_engine(create_engine(UNREACHABLE_DATABASE))
 
     response = client.post("/ifc-models", files={"file": ("m.ifc", io.BytesIO(b"IFC"))})
 

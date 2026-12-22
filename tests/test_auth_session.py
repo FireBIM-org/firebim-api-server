@@ -1,12 +1,13 @@
 """get_current_user must not keep a pooled database connection for the rest of the request."""
 
 import asyncio
+import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from sqlalchemy.pool import QueuePool
-from sqlmodel import Session, SQLModel, create_engine, select
+from sqlmodel import Session, create_engine, select
 
 from app.auth.jwt import get_current_user
 from app.auth.principal import PrincipalKind
@@ -15,10 +16,9 @@ from tests.auth_helpers import FakeJwksClient, issue_token
 
 
 @pytest.fixture
-def pooled_engine(tmp_path):
-    # A real connection pool, unlike the StaticPool the other tests share.
-    engine = create_engine(f"sqlite:///{tmp_path / 'auth.db'}", poolclass=QueuePool)
-    SQLModel.metadata.create_all(engine)
+def pooled_engine(engine):
+    # Its own small pool on the test database (conftest's engine fixture has made the schema), to see checkouts.
+    engine = create_engine(os.environ["TEST_POSTGRES_URL"], poolclass=QueuePool)
     yield engine
     engine.dispose()
 
