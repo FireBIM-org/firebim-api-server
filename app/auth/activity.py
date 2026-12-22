@@ -14,9 +14,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from sqlalchemy import insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -71,24 +69,10 @@ def upsert_last_seen(engine: Engine, user_id: str, seen_at: datetime) -> None:
     """``INSERT ... ON CONFLICT (user_id) DO UPDATE SET last_seen_at = :seen_at``."""
     values = {"user_id": user_id, "last_seen_at": seen_at}
     with Session(engine) as session:
-        dialect = engine.dialect.name
-        if dialect in {"postgresql", "sqlite"}:
-            stmt = (pg_insert if dialect == "postgresql" else sqlite_insert)(ACTIVITY_TABLE).values(**values)
-            session.execute(
-                stmt.on_conflict_do_update(
-                    index_elements=["user_id"], set_={"last_seen_at": stmt.excluded.last_seen_at}
-                )
-            )
-        else:
-            exists = session.execute(
-                select(ACTIVITY_TABLE.c.user_id).where(ACTIVITY_TABLE.c.user_id == user_id)
-            ).first()
-            if exists is None:
-                session.execute(insert(ACTIVITY_TABLE).values(**values))
-            else:
-                session.execute(
-                    update(ACTIVITY_TABLE).where(ACTIVITY_TABLE.c.user_id == user_id).values(last_seen_at=seen_at)
-                )
+        stmt = pg_insert(ACTIVITY_TABLE).values(**values)
+        session.execute(
+            stmt.on_conflict_do_update(index_elements=["user_id"], set_={"last_seen_at": stmt.excluded.last_seen_at})
+        )
         session.commit()
 
 

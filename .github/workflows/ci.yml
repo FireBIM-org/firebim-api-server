@@ -49,7 +49,8 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:15-alpine
+        # The major version staging and production run (CloudNativePG cluster firebim-pg in firebim-deploy).
+        image: postgres:16-alpine
         env:
           POSTGRES_USER: test
           POSTGRES_PASSWORD: test
@@ -66,7 +67,7 @@ jobs:
       - name: Run tests
         run: uv run pytest --cov=app --cov-report=xml --junitxml=test-results.xml
         env:
-          # The tests' database (tests/conftest.py), and the multi-process tests that need PostgreSQL.
+          # The tests' database (tests/conftest.py), which they empty.
           TEST_POSTGRES_URL: postgresql://test:test@localhost:5432/test
       - uses: actions/upload-artifact@v7
         if: always()

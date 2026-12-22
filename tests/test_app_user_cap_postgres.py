@@ -1,19 +1,16 @@
-"""Two API processes admit new users of an unapproved app: together they never go past the user cap. Needs a
-PostgreSQL database the test may write to, given as TEST_POSTGRES_URL (for example the compose database:
-postgresql://postgres:postgres@localhost:5432/firebim)."""
+"""Two API processes admit new users of an unapproved app: together they never go past the user cap. The processes
+connect to the test database (TEST_POSTGRES_URL) themselves."""
 
 import multiprocessing
 import os
 import uuid
 
-import pytest
 from sqlalchemy import create_engine, delete
 from sqlmodel import Session, select
 
 from app.models.models import OAuthApp, OAuthAppUser
 
-URL = os.environ.get("TEST_POSTGRES_URL")
-pytestmark = pytest.mark.skipif(not URL, reason="TEST_POSTGRES_URL is not set")
+URL = os.environ.get("TEST_POSTGRES_URL")  # conftest stops the run when it is unset
 CAP = 5
 
 

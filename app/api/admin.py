@@ -71,13 +71,6 @@ UserSort = Literal["created_at", "last_seen_at", "storage_bytes", "username"]
 SortOrder = Literal["desc", "asc"]
 
 
-def _utc(value: datetime | None) -> datetime | None:
-    """sqlite drops the zone of timezone-aware columns; everything is stored in UTC."""
-    if value is not None and value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value
-
-
 # --- users -----------------------------------------------------------------------------------------------------------
 
 
@@ -117,8 +110,8 @@ def _admin_user(row) -> AdminUser:
         email=row.email or "",
         is_active=bool(row.is_active),
         is_admin=known_admin_status(row.id),
-        created_at=_utc(row.created_at),
-        last_seen_at=_utc(row.last_seen_at),
+        created_at=row.created_at,
+        last_seen_at=row.last_seen_at,
         ifc_models=int(row.ifc_models),
         ids_files=int(row.ids_files),
         storage_bytes=int(row.storage_bytes),
@@ -228,13 +221,12 @@ def get_user(user_id: str, db: Session = Depends(get_db)) -> AdminUserDetail:
                 filename=m.filename,
                 processed=bool(m.processed),
                 processing_status=m.processing_status,
-                created_at=_utc(m.created_at),
+                created_at=m.created_at,
             )
             for m in models[:RECENT_ITEMS]
         ],
         recent_ids_files=[
-            AdminIdsFileSummary(id=i.id, filename=i.filename, created_at=_utc(i.created_at))
-            for i in ids_files[:RECENT_ITEMS]
+            AdminIdsFileSummary(id=i.id, filename=i.filename, created_at=i.created_at) for i in ids_files[:RECENT_ITEMS]
         ],
         storage_by_prefix=by_prefix,
         storage_by_prefix_complete=complete,

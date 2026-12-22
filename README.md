@@ -144,25 +144,37 @@ make format
 
 Always run this before committing.
 
+### Running the tests
+
+The tests run on PostgreSQL, as production does, and mock S3, Celery and the authorization server. `make test` starts
+a throwaway PostgreSQL 16 in Docker (container `firebim-test-postgres` on port 55432, kept between runs; `make
+test-db-down` removes it) and runs them with coverage:
+
+```bash
+make test
+```
+
+To run some of them, start the database with `make test-db` and give pytest its URL:
+
+```bash
+TEST_POSTGRES_URL=postgresql://postgres:test@localhost:55432/test uv run pytest tests/test_admin_api.py
+```
+
+The tests empty that database: they rebuild the schema at the start of each run and empty every table after each
+test. They refuse a database whose name does not contain `test`, so never point them at the Compose database.
+
 ### Full local verification
 
-To run the same checks as CI in a Linux container, run:
+To run the same checks as CI in a Linux container, start the test database (`make test-db`) and run:
 
 ```bash
 docker run --rm -v ${PWD}:/app -w /app -e UV_PROJECT_ENVIRONMENT=/tmp/venv \
+  -e TEST_POSTGRES_URL=postgresql://postgres:test@host.docker.internal:55432/test --add-host host.docker.internal:host-gateway \
   ghcr.io/astral-sh/uv:python3.13-bookworm-slim \
   sh -lc "uv sync --frozen && uv run ruff format --check . && uv run ruff check . && uv run pytest -q"
 ```
 
 `UV_PROJECT_ENVIRONMENT` keeps the container's virtualenv out of your local `.venv`, and `--frozen` stops `uv` from rewriting `uv.lock`.
-The tests need no running services: they use an in-memory SQLite database and mock S3, Celery and the authorization
-server. CI runs them on PostgreSQL instead, as production does. To do the same locally, point `TEST_POSTGRES_URL` at a
-database the tests may empty (every test creates and drops all tables in it):
-
-```bash
-docker run -d --rm --name pytest-pg -e POSTGRES_PASSWORD=test -p 55432:5432 postgres:15-alpine
-TEST_POSTGRES_URL=postgresql://postgres:test@localhost:55432/postgres uv run pytest
-```
 
 ## Syncing ontologies from a public registry
 
