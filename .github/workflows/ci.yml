@@ -79,6 +79,71 @@ jobs:
             test-results.xml
             coverage.xml
 
+  # The tests build their schema with create_all on SQLite, so they never run the migrations. Deployed databases
+  # were made by create_all, stamped at the baseline and upgraded from there (see the README), so this does the same
+  # on Postgres and fails when the models and the migrations disagree.
+  migrations:
+    name: Migrations
+    needs: [lint]
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      BASELINE: d9553d63ba7d
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: test
+      POSTGRES_PASSWORD: test
+      POSTGRES_DB: test
+      S3_ENDPOINT_URL: http://localhost:9000
+      S3_BUCKET_NAME: test
+      S3_ACCESS_KEY_ID: test
+      S3_SECRET_ACCESS_KEY: test
+      S3_REGION: us-east-1
+      CELERY_BROKER_URL: memory://
+      CELERY_RESULT_BACKEND: cache+memory://
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      # A single head is checked by tests/test_alembic_heads.py.
+      - run: uv sync
+      - name: Upgrade a deployed database
+        run: |
+          docker exec -i "${{ job.services.postgres.id }}" psql -U test -d test -v ON_ERROR_STOP=1 -q \
+            < "tests/fixtures/alembic_baseline_$BASELINE.sql"
+          uv run alembic stamp "$BASELINE"
+          uv run alembic upgrade head
+      - name: Models match the migrations
+        run: |
+          if ! uv run alembic check; then
+            echo "::error::The models differ from the schema the migrations make. Add a revision with \`uv run alembic revision --autogenerate\`."
+            exit 1
+          fi
+      - name: Downgrade to the baseline and upgrade again
+        run: |
+          uv run alembic downgrade "$BASELINE"
+          uv run alembic upgrade head
+          uv run alembic check
+      # A new deployment's API creates every table with create_all before anyone runs the migrations, so each step
+      # after the baseline must be a no-op where create_all already did it.
+      - name: Upgrade a database made by create_all
+        run: |
+          docker exec "${{ job.services.postgres.id }}" psql -U test -d postgres -v ON_ERROR_STOP=1 -q \
+            -c 'DROP DATABASE test' -c 'CREATE DATABASE test'
+          uv run python -c "import app.models.models; from app.models.database import init_db; init_db()"
+          uv run alembic stamp "$BASELINE"
+          uv run alembic upgrade head
+          uv run alembic check
+
   build:
     name: Build (${{ matrix.name }})
     needs: [lint, test]
