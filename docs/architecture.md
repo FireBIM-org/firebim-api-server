@@ -68,6 +68,8 @@ the reason in the PR description.
 | Import boundaries | Architecture workflow | tach, `tach.toml` | The layers and the context map above, and no cycles between packages |
 | Domain types | Architecture workflow | pyright (standard mode), `.pyright/domain.json` | Type correctness in the domain packages |
 | Relative imports | Lint job | ruff (`TID252`), `pyproject.toml` | Imports across packages are absolute, so tach and readers see where they come from |
+| Domain purity | Lint job | ruff (`TID251`), `pyproject.toml` | No framework, persistence or transport libraries in domain packages. The ban applies everywhere in `app/` except the packages exempted in `per-file-ignores`, so a new package is domain until listed there |
+| Design rules | Lint job | ruff (`C90`, `PLR09`, `SLF001`, `PLC0415`, `ERA001`), `pyproject.toml` | Complexity, argument counts, private member access, imports hidden inside functions, commented-out code |
 
 Run the Architecture workflow's checks locally with `make architecture`, and the Ruff rules with `make lint`.
 

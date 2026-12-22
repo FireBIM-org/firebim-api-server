@@ -66,8 +66,41 @@ exclude = ["alembic"]
 select = [
     "E", "F", "I", "UP", "B", "SIM",
     "TID252",  # relative imports across packages hide which package a dependency comes from
+    "TID251",  # libraries banned outside their layer, see banned-api below
+    "C90",     # cyclomatic complexity
+    "PLR09",   # too many arguments, branches, returns or statements
+    "SLF001",  # access to another object's private members
+    "PLC0415", # imports inside functions, usually hiding a dependency cycle
+    "ERA001",  # commented-out code
 ]
 ignore = ["B008"]  # Allow function calls in FastAPI default arguments
+
+[tool.ruff.lint.per-file-ignores]
+# Only domain code is barred from the banned-api libraries (docs/architecture.md). A new package counts as domain
+# until it is listed here.
+"!app/**" = ["TID251"]
+"app/{api,auth,core,models,schemas,storage,workers}/**" = ["TID251"]
+"app/main.py" = ["TID251"]
+# Tests reach into internals, import inside test functions to patch them, and take many fixtures.
+"tests/**" = ["SLF001", "PLC0415", "PLR0913", "PLR0917"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 6
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"fastapi".msg = "HTTP belongs in app/api; raise a domain exception and translate it there."
+"starlette".msg = "HTTP belongs in app/api; raise a domain exception and translate it there."
+"sqlmodel".msg = "Persistence belongs in app/storage or app/models; depend on a repository protocol."
+"sqlalchemy".msg = "Persistence belongs in app/storage or app/models; depend on a repository protocol."
+"psycopg2".msg = "Persistence belongs in app/storage or app/models; depend on a repository protocol."
+"boto3".msg = "S3 access belongs in app/storage; depend on a store protocol."
+"botocore".msg = "S3 access belongs in app/storage; depend on a store protocol."
+"celery".msg = "Task dispatch belongs in app/workers; depend on a dispatcher protocol."
+"httpx".msg = "Outbound HTTP belongs in infrastructure; depend on a client protocol."
+"requests".msg = "Outbound HTTP belongs in infrastructure; depend on a client protocol."
 
 
 [tool.pytest.ini_options]
