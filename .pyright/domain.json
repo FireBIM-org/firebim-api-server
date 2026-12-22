@@ -1,0 +1,13 @@
+{
+  "include": [
+    "../app/rules",
+    "../app/checks",
+    "../app/lexicon",
+    "../app/ontologies",
+    "../app/rulebuilder",
+    "../app/graphs_and_checks"
+  ],
+  "extraPaths": [".."],
+  "pythonVersion": "3.12",
+  "typeCheckingMode": "standard"
+}

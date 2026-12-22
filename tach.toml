@@ -1,0 +1,99 @@
+# Import boundaries between the app's packages. See docs/architecture.md for the reasoning.
+#
+# A module may import any module in a lower layer. Imports within the same layer must be listed in depends_on.
+# Imports into a higher layer are always violations.
+
+source_roots = ["."]
+exclude = ["**/tests", "**/__pycache__", "alembic", "scripts", "docker", "k8s", ".venv"]
+forbid_circular_dependencies = true
+
+layers = [
+    "entrypoints",     # HTTP routers, auth, Celery tasks, API DTOs: translate the outside world into domain calls
+    "infrastructure",  # Persistence, S3, mail, telemetry: implement what the domain needs
+    "domain",          # Bounded contexts: no framework, persistence or transport code
+    "shared",          # Settings, importable by everything
+]
+
+# --- entrypoints -----------------------------------------------------------
+
+[[modules]]
+path = "app.main"
+layer = "entrypoints"
+depends_on = ["app.api", "app.auth"]
+
+[[modules]]
+path = "app.api"
+layer = "entrypoints"
+depends_on = ["app.auth", "app.schemas", "app.workers"]
+
+[[modules]]
+path = "app.auth"
+layer = "entrypoints"
+depends_on = ["app.schemas"]
+
+[[modules]]
+path = "app.workers"
+layer = "entrypoints"
+depends_on = []
+
+[[modules]]
+path = "app.schemas"
+layer = "entrypoints"
+depends_on = []
+
+# --- infrastructure --------------------------------------------------------
+
+[[modules]]
+path = "app.storage"
+layer = "infrastructure"
+depends_on = ["app.models", "app.core"]
+
+[[modules]]
+path = "app.models"
+layer = "infrastructure"
+depends_on = []
+
+[[modules]]
+path = "app.core"
+layer = "infrastructure"
+depends_on = []
+
+# --- domain ----------------------------------------------------------------
+# Context map: rules is upstream of checks; lexicon composes rules and checks.
+
+[[modules]]
+path = "app.rules"
+layer = "domain"
+depends_on = []
+
+[[modules]]
+path = "app.checks"
+layer = "domain"
+depends_on = ["app.rules"]
+
+[[modules]]
+path = "app.graphs_and_checks"
+layer = "domain"
+depends_on = ["app.rules"]
+
+[[modules]]
+path = "app.lexicon"
+layer = "domain"
+depends_on = ["app.rules", "app.checks", "app.graphs_and_checks"]
+
+[[modules]]
+path = "app.ontologies"
+layer = "domain"
+depends_on = []
+
+[[modules]]
+path = "app.rulebuilder"
+layer = "domain"
+depends_on = []
+
+# --- shared ----------------------------------------------------------------
+
+[[modules]]
+path = "app.core.config"
+layer = "shared"
+depends_on = []
