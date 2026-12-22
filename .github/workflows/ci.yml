@@ -32,8 +32,18 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+      # Before any `uv run`, which would quietly update a stale lockfile.
+      - name: uv.lock matches pyproject.toml
+        run: |
+          if ! uv lock --check; then
+            echo "::error::uv.lock is out of date. Run \`uv lock\` and commit the result."
+            exit 1
+          fi
       - run: uv run ruff check .
       - run: uv run ruff format --check .
+      # The image bundles shellcheck, which checks the run: scripts too.
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color
       - name: openapi.json is up to date and canonical
         run: |
           uv run python scripts/generate_openapi.py

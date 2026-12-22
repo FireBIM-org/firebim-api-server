@@ -55,7 +55,6 @@ worker = [
 [tool.ruff]
 line-length = 120
 target-version = "py312"
-exclude = ["alembic"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
@@ -66,3 +65,7 @@ ignore = ["B008"]  # Allow function calls in FastAPI default arguments
 markers = [
     "integration: tests that require a running FireBIM API and backing services",
 ]
+
+[tool.coverage.report]
+# Fails a `pytest --cov` run (CI's Test job, `make test`) below it. About today's coverage; raise it as coverage grows.
+fail_under = 82
